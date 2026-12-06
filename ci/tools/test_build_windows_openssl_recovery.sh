@@ -29,6 +29,13 @@ perl() { :; }
 cygpath() { printf '%s\n' "$2"; }
 nmake() {
     printf '%s\n' "${1:-build}" >>"$log"
+    # zlib's own makefile, as nmake treats it: an archive that is there is
+    # newer than its objects and left alone; a missing one is made from
+    # all of them.
+    if [ "${!#}" = zlib.lib ]; then
+        [ -f zlib.lib ] || echo complete >zlib.lib
+        return 0
+    fi
     if [ "${1:-}" = install_sw ]; then
         mkdir -p "$PWD/openssl/include/openssl"
         : >"$PWD/openssl/include/openssl/evp.h"
@@ -183,3 +190,42 @@ stale_mutant=${stale/'${_built:-$OPENSSL_OPT_PLAIN}'/'$_built'}
 expect 'mutant drops the empty-marker rule' removed "$(stale_case "$stale_mutant" '' no-shared)"
 
 echo 'Windows OpenSSL stale-tree and algorithm checks: PASS'
+
+# The complete zlib is archived afresh on every run. After a run with
+# certificate compression off, nginx's nine-object archive is there and
+# newer than every object, so nmake alone would call it up to date and
+# OpenSSL would fail to link against it.
+zlib_block=$(awk '
+    /^# zlib for certificate compression/ { seen = 1 }
+    seen && /^if / { copy = 1 }
+    copy { print }
+    copy && /^fi$/ { exit }
+' "$source_script")
+grep -q 'win32/Makefile.msc' <<<"$zlib_block"
+VER_ZLIB=fixture
+WITH_CERT_COMPRESSION=1
+export VER_ZLIB WITH_CERT_COMPRESSION
+zdir=$tmp/objs/lib/zlib-$VER_ZLIB
+mkdir -p "$zdir"
+cd "$tmp"
+echo nine-objects >"$zdir/zlib.lib"
+eval "$zlib_block"
+[ "$(cat "$zdir/zlib.lib")" = complete ]
+
+# Mutation control: without the delete the stale archive survives.
+echo nine-objects >"$zdir/zlib.lib"
+zlib_mutant=$(sed '/rm -f zlib\.lib/d' <<<"$zlib_block")
+[ "$zlib_mutant" != "$zlib_block" ]
+eval "$zlib_mutant"
+if [ "$(cat "$zdir/zlib.lib")" != nine-objects ]; then
+    echo 'the stub nmake rebuilt a current archive; the control proves nothing' >&2
+    exit 1
+fi
+
+# Off means off: the block leaves nginx's archive alone.
+WITH_CERT_COMPRESSION=0
+export WITH_CERT_COMPRESSION
+eval "$zlib_block"
+[ "$(cat "$zdir/zlib.lib")" = nine-objects ]
+
+echo 'Windows complete-zlib rebuild: PASS'

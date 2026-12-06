@@ -512,10 +512,17 @@ cd "$DIR_NGINX"
 # a tenth. So this is the complete library from zlib's own makefile, with
 # the flags nginx's rule uses (the objects the two have in common are the
 # same either way), and the touch before nmake below keeps nginx's rule
-# from replacing it. Run every time, not only with the OpenSSL pre-build:
-# nmake does nothing when the library is already complete.
+# from replacing it.
+#
+# The archive is deleted first, every run. After a run with certificate
+# compression off, nginx's rule has left its nine-object archive there,
+# newer than every object, the six it does not use included; nmake would
+# call that up to date and OpenSSL would then fail to link. Without the
+# archive nmake compiles only what is missing or stale and archives all
+# fifteen objects again, which costs nothing.
 if [ "$WITH_CERT_COMPRESSION" = 1 ]; then
     (cd "objs/lib/zlib-$VER_ZLIB" \
+        && rm -f zlib.lib \
         && nmake -f win32/Makefile.msc \
             CFLAGS="-nologo -O2 -Ob1 -Oi -Gs -MT" zlib.lib)
 fi
