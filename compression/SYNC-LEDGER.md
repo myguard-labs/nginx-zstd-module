@@ -417,6 +417,12 @@ max-length tool tests). The 🔜 ports below run against that tree. RFC #312
 |---|---|---|---|---|
 | 354 | the filter returns its CCtx (ring loan or uncached context) when the frame ends, from the body filter's two terminal exits, instead of at request end via the pool cleanup; the cleanup stays armed as the path for requests finalized without another body-filter call, guarded on `ctx->cctx` being NULL after the first return | ➖ for now: both backends here free their context only in the request pool cleanup, so the same tail exists, but there is no shared slot ring to contend for — the cost is one per-request context held until finalization, not a loan blocking the next request. Revisit together with any shared context pool (the deferred prepared-dictionary cache would be the first) | ➖ (the fork has no ring either) | merged 28570f3, closing hsw's issue #351; third outside contributor to the parent. ci/tools/test_cctx_early_release.py is the witness (single worker, debug-log lines, every body decoded byte-exact) |
 
+### Batch: #362 (2026-12-05) — ours, still open upstream; carried here ahead of merge as d1dc47b
+
+| # | subject | disposition | brotli? | notes |
+|---|---|---|---|---|
+| 362 | `ci/tools/build-windows.sh` builds OpenSSL with the compression libraries the build already has, so nginx's `ssl_certificate_compression on` (RFC 8879) takes effect instead of being accepted and ignored: `WITH_CERT_COMPRESSION=1` by default, zlib always, zstd and brotli when their libraries are built; the complete zlib from zlib's own makefile (nginx's Windows rule compiles nine files and OpenSSL needs a tenth); brotli's decoder and the rest on nginx's link through `--with-ld-opt`; the OpenSSL completion marker records the option line | ✅ carried d1dc47b, a cherry-pick of the pull request's head (the script is byte-identical to it). The parent has been quiet since 2026-10-21 and the Windows build of this branch needs it now; when the pull request merges, the sync changes nothing in these two files | ➖ (the fork has no build script; its Windows build is this script with `WITH_BROTLI=1`) | verified with a full MSVC build of this branch's module at c01dff4: before, `nginx -t` warns and the handshake carries Certificate; after, no warning and CompressedCertificate (brotli, of brotli, zlib and zstd offered) |
+
 ## brotli/ subtree refreshes
 
 The subtree is the fork's tree, verbatim. It is never edited in this
