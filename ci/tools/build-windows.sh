@@ -47,6 +47,18 @@
 #     (until compression/ lands on master, WITH_COMPRESSION needs a ref
 #     that carries it; the script checks and says so)
 #
+# TLS certificate compression (RFC 8879, nginx "ssl_certificate_compression
+# on"): OpenSSL only does it with a compression library compiled in, and
+# builds with none by default, so the directive is otherwise accepted and
+# ignored with "SSL_CTX_compress_certs() failed". WITH_CERT_COMPRESSION=1
+# (the default) gives OpenSSL the libraries this build already has: zlib
+# always (nginx builds it regardless), zstd when BUILDLIB_ZSTD=1, brotli
+# when BUILDLIB_BROTLI=1. One algorithm is enough for the directive; a
+# client picks from what both sides have. nginx keeps RECEIVING compressed
+# certificates off whatever this is set to, so nothing a peer sends is
+# decompressed. WITH_CERT_COMPRESSION=0 builds OpenSSL without them, as
+# before.
+#
 # Every downloaded tarball is pinned by version and SHA-256 in
 # ci/tools/windows-pins.sh, the one source of those pins (a bump edits
 # that file and nothing else). Every pin is verified up front, before
@@ -79,8 +91,10 @@ WITH_ZSTD=${WITH_ZSTD:-1}
 WITH_BROTLI=${WITH_BROTLI:-0}
 WITH_COMPRESSION=${WITH_COMPRESSION:-0}
 WITH_HEADERS_MORE=${WITH_HEADERS_MORE:-1}
+WITH_CERT_COMPRESSION=${WITH_CERT_COMPRESSION:-1}
 
-for t in WITH_COMPRESSION WITH_ZSTD WITH_BROTLI WITH_HEADERS_MORE; do
+for t in WITH_COMPRESSION WITH_ZSTD WITH_BROTLI WITH_HEADERS_MORE \
+    WITH_CERT_COMPRESSION; do
     case "${!t}" in
         0 | 1) ;;
         *)
@@ -150,6 +164,47 @@ done
 # with the same effective set so the library nginx links is the one it
 # would have built (duplicates are harmless to OpenSSL's Configure).
 OPENSSL_OPT="no-shared no-module no-threads"
+OPENSSL_OPT_PLAIN=$OPENSSL_OPT
+
+# Certificate compression: each algorithm is one OpenSSL option plus where
+# its headers and library are. The paths are written RELATIVE to the
+# OpenSSL source tree (objs/lib/openssl-X inside the nginx tree), which is
+# where both the pre-build below and nginx's own makefile.msvc run
+# Configure: no drive letter and no workspace path means nothing to quote,
+# so the options stay one word-splittable line for --with-openssl-opt
+# wherever the workspace is. On Windows OpenSSL takes a library FILE for
+# zlib and zstd and a DIRECTORY for brotli (it appends
+# brotlicommon/dec/enc.lib itself).
+#
+# OPENSSL_CERT_COMP_LIBS is the other half. libcrypto.lib is static, so
+# whatever it references has to be on nginx's own link line. zlib always
+# is. The module configs link libzstd and brotli's encoder when a module
+# uses them, but nothing links brotli's DECODER, which OpenSSL references
+# as well. All of them are listed here so the set is complete for any
+# toggle combination. Relative to the nginx tree, where nmake links.
+OPENSSL_CERT_COMP=
+OPENSSL_CERT_COMP_LIBS=
+if [ "$WITH_CERT_COMPRESSION" = 1 ]; then
+    _zlib="../zlib-$VER_ZLIB"
+    OPENSSL_CERT_COMP=zlib
+    OPENSSL_OPT="$OPENSSL_OPT zlib --with-zlib-include=$_zlib --with-zlib-lib=$_zlib/zlib.lib"
+    if [ "$BUILDLIB_ZSTD" = 1 ]; then
+        _zstd="../../../../zstd-$VER_ZSTD"
+        OPENSSL_CERT_COMP="$OPENSSL_CERT_COMP zstd"
+        OPENSSL_OPT="$OPENSSL_OPT enable-zstd --with-zstd-include=$_zstd/lib"
+        OPENSSL_OPT="$OPENSSL_OPT --with-zstd-lib=$_zstd/out/lib/zstd_static.lib"
+        OPENSSL_CERT_COMP_LIBS="../zstd-$VER_ZSTD/out/lib/zstd_static.lib"
+    fi
+    if [ "$BUILDLIB_BROTLI" = 1 ]; then
+        _brotli="../ngx_brotli/deps/brotli"
+        OPENSSL_CERT_COMP="$OPENSSL_CERT_COMP brotli"
+        OPENSSL_OPT="$OPENSSL_OPT enable-brotli --with-brotli-include=$_brotli/c/include"
+        OPENSSL_OPT="$OPENSSL_OPT --with-brotli-lib=$_brotli/out"
+        for _l in brotlicommon brotlidec brotlienc; do
+            OPENSSL_CERT_COMP_LIBS="$OPENSSL_CERT_COMP_LIBS objs/lib/ngx_brotli/deps/brotli/out/$_l.lib"
+        done
+    fi
+fi
 
 # Module refs — pinned by full commit id like everything else, bumped
 # deliberately (a floating branch here once handed a tester a module
@@ -372,6 +427,21 @@ if [ "$WITH_ZSTD" = 1 ] || [ "$WITH_COMPRESSION" = 1 ]; then
 fi
 
 extract_complete "pcre2-$VER_PCRE2" "pcre2-$VER_PCRE2.tar.gz"
+
+# A pre-built OpenSSL is reused only if it was configured the way this
+# run would configure it. The completion marker records the option line
+# (an empty marker is a tree from before it did, built with the plain
+# set). A different line means the libraries on disk are not the ones
+# this build asks for, so the tree goes and is extracted and built again.
+_ossl="openssl-$VER_OPENSSL"
+if [ -f "$_ossl/openssl/.install-complete" ]; then
+    _built=$(cat "$_ossl/openssl/.install-complete")
+    if [ "${_built:-$OPENSSL_OPT_PLAIN}" != "$OPENSSL_OPT" ]; then
+        echo "OpenSSL in this workspace was built with other options;" \
+            "rebuilding it" >&2
+        rm -rf "$_ossl"
+    fi
+fi
 extract_complete "openssl-$VER_OPENSSL" "openssl-$VER_OPENSSL.tar.gz"
 extract_complete "zlib-$VER_ZLIB" "zlib-$VER_ZLIB.tar.gz"
 
@@ -433,6 +503,23 @@ cd "$DIR_NGINX"
 # LIB_CFLAGS shows it), the same static CRT as nginx's cl build
 # (auto/cc/msvc, LIBC="-MT"). enable-static-vcruntime is consulted only
 # for shared builds and would change nothing here.
+#
+# zlib for certificate compression. OpenSSL's nmake links its command-line
+# tool against every compression library it was configured with, so zlib
+# has to exist before it, and nginx only builds zlib later, in its own
+# nmake. nginx's rule is also not enough: auto/lib/zlib/makefile.msvc
+# compiles the nine files gzip needs, and OpenSSL calls uncompress() from
+# a tenth. So this is the complete library from zlib's own makefile, with
+# the flags nginx's rule uses (the objects the two have in common are the
+# same either way), and the touch before nmake below keeps nginx's rule
+# from replacing it. Run every time, not only with the OpenSSL pre-build:
+# nmake does nothing when the library is already complete.
+if [ "$WITH_CERT_COMPRESSION" = 1 ]; then
+    (cd "objs/lib/zlib-$VER_ZLIB" \
+        && nmake -f win32/Makefile.msc \
+            CFLAGS="-nologo -O2 -Ob1 -Oi -Gs -MT" zlib.lib)
+fi
+
 OPENSSL_INSTALL_MARKER="objs/lib/openssl-$VER_OPENSSL/openssl/.install-complete"
 if [ ! -f "$OPENSSL_INSTALL_MARKER" ]; then
     # shellcheck disable=SC2086
@@ -441,7 +528,17 @@ if [ ! -f "$OPENSSL_INSTALL_MARKER" ]; then
             --prefix="$(cygpath -m "$PWD")/openssl" \
             --openssldir="$(cygpath -m "$PWD")/openssl/ssl" \
         && nmake && nmake install_sw)
-    : >"$OPENSSL_INSTALL_MARKER"
+    # Configure accepts an option it then cannot honour without stopping,
+    # so ask the installed headers which algorithms really are in.
+    for _a in $OPENSSL_CERT_COMP; do
+        if grep -Eq "define OPENSSL_NO_$(echo "$_a" | tr '[:lower:]' '[:upper:]')[[:space:]]*\$" \
+            "objs/lib/openssl-$VER_OPENSSL/openssl/include/openssl/configuration.h"; then
+            echo "ERROR: OpenSSL was configured for $_a but built without" \
+                "it; \"ssl_certificate_compression\" would not use it" >&2
+            exit 1
+        fi
+    done
+    printf '%s\n' "$OPENSSL_OPT" >"$OPENSSL_INSTALL_MARKER"
 fi
 
 ### configure ##########################################################
@@ -522,6 +619,12 @@ fi
 [ "$WITH_COMPRESSION" = 1 ] \
     && configure_args+=(--add-module=objs/lib/nginx-zstd-module/compression)
 
+# The libraries OpenSSL's certificate compression pulls in (see
+# OPENSSL_OPT): nginx puts --with-ld-opt ahead of its own libraries on
+# the link line.
+[ -n "$OPENSSL_CERT_COMP_LIBS" ] \
+    && configure_args+=(--with-ld-opt="${OPENSSL_CERT_COMP_LIBS# }")
+
 ./configure "${configure_args[@]}"
 
 # nginx's msvc makefile compiles with -WX (warnings as errors), which
@@ -536,8 +639,14 @@ grep -q -- '-opt:ref' objs/Makefile || echo "WARN: link-opt sed did not match"
 # objs/Makefile above, or nmake rebuilds OpenSSL on every run.
 touch "objs/lib/openssl-$VER_OPENSSL/openssl/include/openssl/ssl.h"
 
+# The same for zlib when OpenSSL uses it: the generated rule is
+# `zlib.lib: objs/Makefile`, and it would put nginx's nine-object library
+# over the complete one OpenSSL was linked against.
+[ "$WITH_CERT_COMPRESSION" = 1 ] && touch "objs/lib/zlib-$VER_ZLIB/zlib.lib"
+
 nmake
 
 echo
 echo "== built: $DIR_NGINX/objs/nginx.exe"
 ./objs/nginx.exe -V
+echo "== TLS certificate compression in OpenSSL: ${OPENSSL_CERT_COMP:-none (WITH_CERT_COMPRESSION=0)}"
