@@ -223,7 +223,11 @@ load_module modules/ngx_http_zstd_static_module.so;
   (and optionally ngx_brotli, the unified compression module, and headers-more;
   library builds follow the modules selected), with every source version and
   SHA-256 pinned in [`ci/tools/windows-pins.sh`](ci/tools/windows-pins.sh) and
-  verified before any compile. The usual Windows-nginx caveats
+  verified before any compile. Its OpenSSL is built with the compression
+  libraries the build already has (zlib always, zstd and brotli when built), so
+  nginx's `ssl_certificate_compression on` takes effect instead of being
+  accepted and ignored; `WITH_CERT_COMPRESSION=0` opts out. The usual
+  Windows-nginx caveats
   apply (effectively single-worker via `select()`, no HTTP/3 — local dev use,
   not production). The `zstd_static` frame probes (magic number, truncation,
   declared-window and skippable-frame-chain checks) run on Windows too: the
