@@ -161,6 +161,14 @@ typedef struct {
                                  * populated worker skips the scan, and a
                                  * partly filled ring scans only what it
                                  * holds; saturation and wrap unchanged */
+
+    /*
+     * The filter's $compression_dict_hit, by index, or NGX_ERROR when
+     * this cycle has no filter module to define it (a static-only
+     * build or load). compression_static_dict_bypass reads it before
+     * standing aside; see ngx_http_compression_static_init.
+     */
+    ngx_int_t      dict_hit_index;
 } ngx_http_compression_static_main_conf_t;
 
 
@@ -1062,6 +1070,32 @@ probe_done:
 }
 
 
+/*
+ * Whether the filter would elect a dictionary coding for this request,
+ * by its $compression_dict_hit ("1" or empty). A cycle without the
+ * filter has no variable to read and answers yes: standing aside on
+ * Available-Dictionary alone, the behavior before the variable existed.
+ * A failed read answers no, which keeps the sidecar.
+ */
+static ngx_flag_t
+ngx_http_compression_static_dict_hit(ngx_http_request_t *r)
+{
+    ngx_http_variable_value_t                *vv;
+    ngx_http_compression_static_main_conf_t  *smcf;
+
+    smcf = ngx_http_get_module_main_conf(r,
+                                         ngx_http_compression_static_module);
+
+    if (smcf->dict_hit_index == NGX_ERROR) {
+        return 1;
+    }
+
+    vv = ngx_http_get_indexed_variable(r, smcf->dict_hit_index);
+
+    return vv != NULL && !vv->not_found && vv->len == 1 && vv->data[0] == '1';
+}
+
+
 static ngx_int_t
 ngx_http_compression_static_handler(ngx_http_request_t *r)
 {
@@ -1109,11 +1143,19 @@ ngx_http_compression_static_handler(ngx_http_request_t *r)
      * deployment never serves identity to dict-capable clients. The
      * check runs BEFORE the Vary delegation below on purpose: a
      * declined request must not carry a delegated AE line beside the
-     * filter's combined one (the split-Vary cache hazard). Documented
-     * tradeoff: an Available-Dictionary that misses the filter's
-     * store pays runtime compression instead of the sidecar — rare
-     * by construction, since clients only advertise dictionaries
-     * whose match pattern covers the URL.
+     * filter's combined one (the split-Vary cache hazard).
+     *
+     * Only for a dictionary the filter holds: an Available-Dictionary
+     * that missed the store used to forfeit the sidecar for a
+     * per-request compression in the base coding. That was meant to be
+     * rare, since clients only advertise dictionaries whose match
+     * pattern covers the URL, but the production deploys found it the
+     * common case: Use-As-Dictionary went out before any dictionary was
+     * registered, and a registered set leaves out locales, apps and old
+     * releases that browsers still hold. So the handler asks the
+     * filter's $compression_dict_hit first, and keeps the sidecar on a
+     * miss. A cycle without the filter has nothing to ask, and stands
+     * aside as before (ngx_http_compression_static_dict_hit).
      *
      * Main requests only (parent #222's gate, which this port
      * originally lacked): a subrequest inherits the main request's
@@ -1122,14 +1164,16 @@ ngx_http_compression_static_handler(ngx_http_request_t *r)
      * subrequest to a filter that cannot dcz/dcb it, losing the
      * sidecar with zero upside.
      *
-     * NO secure-context precheck, deliberately: the honest check is
-     * "ssl || assume_secure" and the ack lives in the filter's conf,
-     * unreadable across the module split — while a bare-ssl shortcut
-     * would misfire in exactly the TLS-terminating-proxy topology the
-     * ack exists for. The cost of not checking lands only on
-     * hand-built clients: browsers gate dictionary advertisement on
-     * secure contexts CLIENT-side, so over genuine cleartext no
-     * browser sends Available-Dictionary and the bypass never fires.
+     * No secure-context precheck of its own: the honest check is
+     * "ssl || assume_secure", and the ack lives in the filter's conf,
+     * which this module cannot read, while a bare-ssl shortcut would
+     * misfire in exactly the TLS-terminating-proxy topology the ack
+     * exists for. $compression_dict_hit applies it, inside the
+     * filter's match_dict(). Without the filter nothing checks it,
+     * which costs only hand-built clients: browsers gate dictionary
+     * advertisement on secure contexts CLIENT-side, so over genuine
+     * cleartext no browser sends Available-Dictionary and the bypass
+     * never fires.
      */
     if (conf->dict_bypass && r == r->main) {
 
@@ -1167,10 +1211,16 @@ ngx_http_compression_static_handler(ngx_http_request_t *r)
                     || ngx_http_compression_request_coding_weight(r,
                         &ngx_http_compression_static_dcb, 0) > 0))
             {
+                if (ngx_http_compression_static_dict_hit(r)) {
+                    ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log,
+                                   0, "compression static: standing aside "
+                                   "for dictionary negotiation");
+                    return NGX_DECLINED;
+                }
+
                 ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
-                               "compression static: standing aside for "
-                               "dictionary negotiation");
-                return NGX_DECLINED;
+                               "compression static: no dictionary coding "
+                               "on offer here, serving the sidecar");
             }
         }
     }
@@ -1456,6 +1506,8 @@ ngx_http_compression_static_create_main_conf(ngx_conf_t *cf)
     /* the directio scratch is allocated from the pool that owns this conf */
     smcf->dio_scratch_pool = cf->pool;
 
+    smcf->dict_hit_index = NGX_ERROR;
+
     return smcf;
 }
 
@@ -1575,6 +1627,44 @@ ngx_http_compression_static_init(ngx_conf_t *cf)
     }
 
     *h = ngx_http_compression_static_handler;
+
+    /*
+     * The filter's $compression_dict_hit, for compression_static_dict_bypass
+     * to ask before it stands aside. The two modules never link to each
+     * other (a dynamic build ships them as separate .so files, and either
+     * loads without the other), so the variable is the one channel, and
+     * it is found BY NAME among those defined so far: every module's
+     * preconfiguration, where variables are added, has run by now, and
+     * ngx_http_variables_init_vars(), which frees variables_keys, runs
+     * after every postconfiguration. Taking an index for a name nobody
+     * defines would fail the load as an "unknown variable", so a cycle
+     * without the filter keeps NGX_ERROR, and the bypass stands aside on
+     * Available-Dictionary alone, as it always has: another module (the
+     * parent's standalone zstd filter) may still negotiate dcz there.
+     */
+    if (cmcf->variables_keys != NULL) {
+        ngx_uint_t        n;
+        ngx_hash_key_t   *key;
+
+        static ngx_str_t  dict_hit = ngx_string("compression_dict_hit");
+
+        key = cmcf->variables_keys->keys.elts;
+
+        for (n = 0; n < cmcf->variables_keys->keys.nelts; n++) {
+            if (key[n].key.len == dict_hit.len
+                && ngx_strncmp(key[n].key.data, dict_hit.data, dict_hit.len)
+                   == 0)
+            {
+                smcf->dict_hit_index = ngx_http_get_variable_index(cf,
+                                                                &dict_hit);
+                if (smcf->dict_hit_index == NGX_ERROR) {
+                    return NGX_ERROR;
+                }
+
+                break;
+            }
+        }
+    }
 
     return NGX_OK;
 }

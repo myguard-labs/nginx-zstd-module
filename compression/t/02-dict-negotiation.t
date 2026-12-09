@@ -586,10 +586,13 @@ $::br_sidecar
 
 
 
-=== TEST 15c: bypass + store MISS pays runtime compression (the tradeoff)
-# an Available-Dictionary the store doesn't hold: static stood aside,
-# negotiation missed, the filter degrades to the base coding
-# dynamically — the sidecar is forfeited, by documented design
+=== TEST 15c: bypass + store MISS keeps the sidecar
+# an Available-Dictionary the store doesn't hold (none registered yet, a
+# locale or an old release left out): standing aside would only buy a
+# per-request compression in the base coding, so the static handler
+# asks $compression_dict_hit first and serves the sidecar. It used to
+# stand aside here and forfeit the sidecar, which production deploys
+# found to be the common case, not the rare one.
 --- user_files eval
 [ [ "f/app.js" => $::src_js ], [ "f/app.js.br" => $::br_sidecar ],
   [ "app.dict" => $::dict ] ]
@@ -611,7 +614,161 @@ GET /f/app.js
 --- more_headers eval
 qq{Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz\nAvailable-Dictionary: :$::bad_b64:}
 --- response_headers
-Content-Encoding: zstd
+Content-Encoding: br
+--- response_body eval
+$::br_sidecar
+--- no_error_log
+[error]
+
+
+
+=== TEST 15d: bypass + a held dictionary the gates refuse keeps the sidecar
+# the store holds it, but Sec-Fetch-Site says cross-site: the filter
+# would refuse the dictionary coding (TEST 16), so $compression_dict_hit,
+# which applies match_dict()'s gates, says no and the sidecar is served
+--- user_files eval
+[ [ "f/app.js" => $::src_js ], [ "f/app.js.br" => $::br_sidecar ],
+  [ "app.dict" => $::dict ] ]
+--- http_config
+    compression_dict_file html/app.dict;
+--- config
+    location /f/ {
+        compression on;
+        compression_static on;
+        compression_static_dict_bypass on;
+        compression_min_length 1;
+        compression_types text/javascript;
+        default_type text/javascript;
+        gzip_vary on;
+        root html;
+    }
+--- request
+GET /f/app.js
+--- more_headers eval
+qq{Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz\nAvailable-Dictionary: :$::b64:\nSec-Fetch-Site: cross-site}
+--- response_headers
+Content-Encoding: br
+--- response_body eval
+$::br_sidecar
+--- no_error_log
+[error]
+
+
+
+=== TEST 15e: bypass + a held dictionary, filter off here, keeps the sidecar
+# the dictionary is in the inherited store, but "compression off" in
+# this location: nothing would negotiate, so standing aside would serve
+# identity
+--- user_files eval
+[ [ "f/app.js" => $::src_js ], [ "f/app.js.br" => $::br_sidecar ],
+  [ "app.dict" => $::dict ] ]
+--- http_config
+    compression_dict_file html/app.dict;
+--- config
+    location /f/ {
+        compression off;
+        compression_static on;
+        compression_static_dict_bypass on;
+        default_type text/javascript;
+        gzip_vary on;
+        root html;
+    }
+--- request
+GET /f/app.js
+--- more_headers eval
+qq{Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz\nAvailable-Dictionary: :$::b64:}
+--- response_headers
+Content-Encoding: br
+--- response_body eval
+$::br_sidecar
+--- no_error_log
+[error]
+
+
+
+=== TEST 15f: bypass overrides always mode for a held dictionary
+# "always" ignores Accept-Encoding when it picks a sidecar, but standing
+# aside for a dictionary the filter holds is the operator's explicit
+# request, in every mode
+--- user_files eval
+[ [ "f/app.js" => $::src_js ], [ "f/app.js.br" => $::br_sidecar ],
+  [ "app.dict" => $::dict ] ]
+--- http_config
+    compression_dict_file html/app.dict;
+--- config
+    location /f/ {
+        compression on;
+        compression_static always;
+        compression_static_dict_bypass on;
+        compression_min_length 1;
+        compression_types text/javascript;
+        default_type text/javascript;
+        gzip_vary on;
+        root html;
+    }
+--- request
+GET /f/app.js
+--- more_headers eval
+qq{Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz\nAvailable-Dictionary: :$::b64:}
+--- response_headers
+Content-Encoding: dcz
+--- response_body_like eval
+$::dcz_re
+--- no_error_log
+[error]
+
+
+
+=== TEST 15g: $compression_dict_hit is "1" for a held dictionary
+--- user_files eval
+[ [ "f/app.js" => $::src_js ], [ "app.dict" => $::dict ] ]
+--- http_config
+    compression_dict_file html/app.dict;
+--- config
+    location /f/ {
+        compression on;
+        compression_min_length 1;
+        compression_types text/javascript;
+        default_type text/javascript;
+        add_header X-Dict-Hit "<$compression_dict_hit>";
+        root html;
+    }
+--- request
+GET /f/app.js
+--- more_headers eval
+qq{Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::b64:}
+--- response_headers
+Content-Encoding: dcz
+X-Dict-Hit: <1>
+--- no_error_log
+[error]
+
+
+
+=== TEST 15h: $compression_dict_hit is empty for a miss, and without a dictionary coding
+# a dictionary the store doesn't hold, then a held one the client
+# doesn't ask to be sent in a dictionary coding (no dcz/dcb in
+# Accept-Encoding): neither gets one
+--- user_files eval
+[ [ "f/app.js" => $::src_js ], [ "app.dict" => $::dict ] ]
+--- http_config
+    compression_dict_file html/app.dict;
+--- config
+    location /f/ {
+        compression on;
+        compression_min_length 1;
+        compression_types text/javascript;
+        default_type text/javascript;
+        add_header X-Dict-Hit "<$compression_dict_hit>";
+        root html;
+    }
+--- request eval
+["GET /f/app.js", "GET /f/app.js"]
+--- more_headers eval
+[qq{Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::bad_b64:},
+ qq{Accept-Encoding: zstd\nAvailable-Dictionary: :$::b64:}]
+--- response_headers eval
+["Content-Encoding: zstd\nX-Dict-Hit: <>", "Content-Encoding: zstd\nX-Dict-Hit: <>"]
 --- no_error_log
 [error]
 

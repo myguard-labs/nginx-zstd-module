@@ -145,6 +145,8 @@ static ngx_int_t ngx_http_compression_ratio_variable(ngx_http_request_t *r,
     ngx_http_variable_value_t *vv, uintptr_t data);
 static ngx_int_t ngx_http_compression_bytes_variable(ngx_http_request_t *r,
     ngx_http_variable_value_t *vv, uintptr_t data);
+static ngx_int_t ngx_http_compression_dict_hit_variable(ngx_http_request_t *r,
+    ngx_http_variable_value_t *vv, uintptr_t data);
 static ngx_int_t ngx_http_compression_header_filter(ngx_http_request_t *r);
 static ngx_int_t ngx_http_compression_body_filter(ngx_http_request_t *r,
     ngx_chain_t *in);
@@ -730,6 +732,80 @@ ngx_http_compression_match_dict(ngx_http_request_t *r,
 }
 
 
+/*
+ * $compression_dict_hit: "1" when this location would elect a
+ * dictionary coding for the request, as far as the REQUEST can tell;
+ * empty otherwise. That is: the filter is on here, the main request,
+ * the protocol floor met and no compression_bypass predicate firing;
+ * match_dict() finds the client's Available-Dictionary in this
+ * location's store, with every gate it applies (secure context,
+ * Sec-Fetch-Site, duplicate headers); and the client names, explicitly,
+ * the dictionary coding of a backend that can serve one.
+ *
+ * What only the response decides (types, lengths, status,
+ * no-transform) is left to the header filter. So is the election
+ * order: a base coding the client accepts ahead of the dictionary
+ * variant (order "br zstd" with dcz but no dcb in Accept-Encoding)
+ * still wins there; browsers that hold a dictionary list both
+ * dictionary codings.
+ *
+ * Its reader is compression_static_dict_bypass. Standing the static
+ * handler aside for a dictionary this store doesn't hold (none
+ * registered yet, a locale or release left out, a visitor's
+ * dictionary older than the registered releases) forfeited the
+ * sidecar for a per-request compression in the base coding; asked
+ * first, the static handler keeps the sidecar for those requests.
+ * A one-entry binary search on the client's own SHA-256: nothing here
+ * hashes the requested file.
+ */
+static ngx_int_t
+ngx_http_compression_dict_hit_variable(ngx_http_request_t *r,
+    ngx_http_variable_value_t *vv, uintptr_t data)
+{
+    ngx_uint_t                     i;
+    ngx_http_compression_conf_t   *conf;
+    ngx_http_compression_token_t  *t;
+
+    conf = ngx_http_get_module_loc_conf(r,
+                                        ngx_http_compression_filter_module);
+
+    vv->valid = 1;
+    vv->no_cacheable = 1;
+    vv->not_found = 0;
+    vv->len = 0;
+    vv->data = (u_char *) "";
+
+    if (!conf->enable
+        || r != r->main
+        || r->http_version < conf->http_version
+        || conf->order == NULL
+        || (conf->bypass != NULL
+            && ngx_http_test_predicates(r, conf->bypass) != NGX_OK)
+        || ngx_http_compression_match_dict(r, conf) == NULL)
+    {
+        return NGX_OK;
+    }
+
+    t = conf->order->elts;
+
+    for (i = 0; i < conf->order->nelts; i++) {
+
+        if (t[i].backend != NULL
+            && t[i].backend->dict_coding.len != 0
+            && t[i].backend->wire_prologue != NULL
+            && ngx_http_compression_request_coding_weight(
+                   r, &t[i].backend->dict_coding, 0) > 0)
+        {
+            vv->len = 1;
+            vv->data = (u_char *) "1";
+            return NGX_OK;
+        }
+    }
+
+    return NGX_OK;
+}
+
+
 /* the gzip-less Accept-Encoding walk lives in
  * ngx_http_compression_ae_header() above: the static module needs it
  * too */
@@ -803,6 +879,26 @@ ngx_http_compression_add_backends(ngx_conf_t *cf)
         }
         var->get_handler = ngx_http_compression_bytes_variable;
         var->data = offsetof(ngx_http_compression_ctx_t, bytes_out);
+    }
+
+    /*
+     * $compression_dict_hit: what compression_static_dict_bypass asks
+     * before it stands aside (the static module looks it up by name,
+     * see ngx_http_compression_static_init). NOCACHEABLE because it
+     * answers for the location that reads it, and an internal redirect
+     * can change that location after a first read.
+     */
+    {
+        ngx_http_variable_t  *var;
+
+        static ngx_str_t  dict_hit_name = ngx_string("compression_dict_hit");
+
+        var = ngx_http_add_variable(cf, &dict_hit_name,
+                                    NGX_HTTP_VAR_NOCACHEABLE);
+        if (var == NULL) {
+            return NGX_ERROR;
+        }
+        var->get_handler = ngx_http_compression_dict_hit_variable;
     }
 
     return ngx_http_compression_dict_add_variables(cf);

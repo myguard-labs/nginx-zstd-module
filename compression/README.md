@@ -201,11 +201,32 @@ precompressed sidecar before the filter can negotiate dcz/dcb, so a
 browser holding the dictionary would get the full sidecar instead of
 the delta. With the bypass on, the static handler stands aside for
 requests that both carry `Available-Dictionary` and explicitly accept
-a dictionary coding (both modes, `always` included). Opt-in per
-location — emit it beside `compression_dict_file` — and default off,
-so static-only deployments never serve identity to dict-capable
-clients. Tradeoff: a dictionary miss pays runtime compression instead
-of the sidecar.
+a dictionary coding (both modes, `always` included), when the filter
+would actually send one: it asks `$compression_dict_hit` first, and
+serves the sidecar when the filter doesn't hold the client's
+dictionary, its gates refuse it (secure context, `Sec-Fetch-Site`), or
+it is off in that location. A browser holds whatever a
+`Use-As-Dictionary` header once told it to, so misses are common in
+practice (nothing registered yet, a locale or an old release left out
+of the registered set), and standing aside for one used to cost the
+sidecar for a per-request compression in the base coding. The two
+modules never link to each other: the static module finds the variable
+by name at configuration load, and a cycle without the filter (a
+static-only load) stands aside on `Available-Dictionary` alone, as
+before. Opt-in per location — emit it beside `compression_dict_file`
+— and default off, so static-only deployments never serve identity to
+dict-capable clients.
+
+`$compression_dict_hit` is `1` when the location would elect a
+dictionary coding for the request, as far as the request can tell: the
+filter is on there, the store holds the client's
+`Available-Dictionary`, every gate passes, and the client explicitly
+accepts the dictionary coding of a backend that can serve one; empty
+otherwise. What only the response decides (types, lengths, status) is
+left to the filter, as is the election order: a base coding the client
+accepts ahead of the dictionary variant still wins there. It is also a
+log variable for the hit rate: a miss rate that stays high means
+`Use-As-Dictionary` goes out for files the store doesn't register.
 
 `compression_http_version 1.0|1.1` (default `1.1`, gzip_http_version
 parity, settled during the soak): HTTP/1.0 requests defer to core

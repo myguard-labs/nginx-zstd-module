@@ -545,6 +545,18 @@ jobs:
             --build /tmp/testkit-empty-tree \
             --version "${NGINX_VERSION}" --expect-skip
 
+      - name: Dictionary bypass across the module split (dynamic loads)
+        # compression_static_dict_bypass asks the filter's
+        # $compression_dict_hit, found by name, before it stands aside.
+        # This job is the one that builds the two modules as .so files,
+        # so it loads the static module alone (no "unknown variable",
+        # stands aside as before) and both, in each order (a held
+        # dictionary gets dcz, an unknown one keeps the sidecar). The
+        # suites, on a static build, cannot unload the filter.
+        run: |
+          bash compression/tools/test_dict_hit_dynamic.sh \
+            --build "$GITHUB_WORKSPACE/nginx-${NGINX_VERSION}"
+
   # ── ASan+UBSan over the chain-state paths ────────────────────────────
   # compression/ otherwise never runs under a sanitizer on any job
   # (the root asan.yml builds the repo root as its addon). The three

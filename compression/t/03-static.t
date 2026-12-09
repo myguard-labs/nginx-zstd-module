@@ -833,9 +833,13 @@ before[]after
 qr/zero size buf/
 
 
-=== TEST 28: dict bypass stands aside on AD + explicit dict token
-# the static module alone (filter unconfigured): declining means
-# identity — the negotiation it defers to lives in the other module
+=== TEST 28: dict bypass keeps the sidecar when nothing here can negotiate
+# the filter is built in but unconfigured here (off, no dictionaries):
+# its $compression_dict_hit is empty, and standing aside would serve
+# identity. The bypass stands aside only for a dictionary the filter
+# holds (02-dict-negotiation.t TEST 15, 15c-15f); a cycle with no filter
+# at all still stands aside on Available-Dictionary alone
+# (tools/test_dict_hit_dynamic.sh loads the static module by itself).
 --- user_files eval
 [ [ "st/hello.js" => $::src ], [ "st/hello.js.br" => $::br ] ]
 --- config
@@ -850,9 +854,10 @@ GET /st/hello.js
 --- more_headers
 Accept-Encoding: br, dcz
 Available-Dictionary: :AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:
---- raw_response_headers_unlike: Content-Encoding
+--- response_headers
+Content-Encoding: br
 --- response_body eval
-$::src
+$::br
 --- no_error_log
 [error]
 
@@ -922,9 +927,11 @@ Content-Encoding: br
 
 
 
-=== TEST 32: bypass overrides always mode too
-# always ignores Accept-Encoding for SIDECAR SELECTION, but standing
-# aside for dictionary negotiation is the operator's explicit request
+=== TEST 32: always mode keeps the sidecar when nothing here can negotiate
+# always ignores Accept-Encoding for SIDECAR SELECTION; the bypass still
+# overrides it, but only for a dictionary the filter holds
+# (02-dict-negotiation.t TEST 15f). With the filter unconfigured here,
+# the sidecar.
 --- user_files eval
 [ [ "st/hello.js" => $::src ], [ "st/hello.js.br" => $::br ] ]
 --- config
@@ -938,9 +945,10 @@ GET /st/hello.js
 --- more_headers
 Accept-Encoding: dcb
 Available-Dictionary: :AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:
---- raw_response_headers_unlike: Content-Encoding
+--- response_headers
+Content-Encoding: br
 --- response_body eval
-$::src
+$::br
 --- no_error_log
 [error]
 

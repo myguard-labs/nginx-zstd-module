@@ -614,7 +614,9 @@ cannot carry a delegated AE line beside the filter's combined one
 test: an Available-Dictionary that misses the filter's store pays
 runtime compression instead of the sidecar — rare by construction,
 since clients only advertise dictionaries whose match pattern covers
-the URL. The long-term richer answer stays on the ideas list:
+the URL. (Superseded by 34: production found the miss common, and the
+handler now asks the filter first.) The long-term richer answer stays
+on the ideas list:
 precompressed delta sidecars (.dcz/.dcb per dictionary x asset),
 which would need negotiation IN the static module and a sidecar per
 pair — post-merge material at best.
@@ -760,6 +762,57 @@ flush pin, finding #31). Documented, not fixed: an operator who needs a
 small-response floor makes the upstream send Content-Length, or disables
 compression for that location. The parent carries the same note in its
 README; this module's README defers directive reference to here.
+
+### 34. The dictionary bypass asks the filter first: `$compression_dict_hit`
+
+29's "rare by construction" did not survive production. A browser
+advertises whatever a `Use-As-Dictionary` header once told it to keep,
+and the store holds what deploy tooling registered, so the two drift
+apart all the time: `Use-As-Dictionary` going out before any dictionary
+is registered on a box, a registered set narrowed to some locales or
+apps (each locale of an Angular build is its own main.js), a returning
+visitor whose dictionary is older than the registered releases. Every
+one of those requests carried Available-Dictionary, made the static
+handler stand aside, missed the store, and got its file compressed per
+request in the base coding instead of the sidecar: the "poorly
+optimized thing", on what could be most of the traffic.
+
+The check needs no hashing of the requested file: the client sends the
+SHA-256 of the dictionary it holds, and the filter's match_dict()
+decodes it and searches the sorted store. What it needs is the filter's
+store, conf and gates, which 29 called "unreadable across the module
+split": the two modules never link to each other (a dynamic build ships
+separate .so files, either loads alone, and the static one links nothing
+by design). The channel nginx offers between unlinked modules is a
+variable, so the filter now defines `$compression_dict_hit` ("1" or
+empty: on here, main request, protocol floor met, no compression_bypass
+predicate firing, match_dict() hits with every gate it applies, and the
+client explicitly accepts a dict-ready backend's dictionary coding). The
+static module looks it up BY NAME in its postconfiguration, scanning
+cmcf->variables_keys: every preconfiguration, where variables are added,
+has run by then, and ngx_http_variables_init_vars(), which frees the
+keys, runs after every postconfiguration. Taking an index for a name
+nobody defines fails the load as an unknown variable, so a cycle
+without the filter keeps NGX_ERROR, and its bypass stands aside on
+Available-Dictionary alone, as before (another module, the parent's
+standalone zstd filter, may still negotiate dcz there). The variable is
+NOCACHEABLE because it answers for the location reading it.
+
+Not mirrored, deliberately: what only the response decides (types,
+lengths, status, no-transform), and the election order — a base coding
+the client accepts ahead of the dictionary variant still wins in the
+header filter (browsers holding a dictionary list both dcz and dcb). The
+secure-context ack that 29 could not read is now applied, inside
+match_dict(), by the module that owns it.
+
+Pinned: 02-dict-negotiation.t TEST 15c (a miss keeps the sidecar, the
+old tradeoff inverted), 15d (a held dictionary the Sec-Fetch-Site gate
+refuses), 15e (filter off in the location), 15f (always mode still
+stands aside for a hit), 15g/15h (the variable itself); 03-static.t
+TEST 28 and 32 (filter unconfigured: the sidecar). The filter-less
+cycle and both load orders run on the dynamic build in the testkit job
+(tools/test_dict_hit_dynamic.sh): the suites' static build cannot
+unload the filter.
 
 ## Boundary coverage (post round 2)
 
