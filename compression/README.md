@@ -224,9 +224,14 @@ filter is on there, the store holds the client's
 accepts the dictionary coding of a backend that can serve one; empty
 otherwise. What only the response decides (types, lengths, status) is
 left to the filter, as is the election order: a base coding the client
-accepts ahead of the dictionary variant still wins there. It is also a
-log variable for the hit rate: a miss rate that stays high means
-`Use-As-Dictionary` goes out for files the store doesn't register.
+accepts ahead of the dictionary variant still wins there.
+`compression_bypass` is left to the filter as well: the static handler
+asks before the response headers exist, and a predicate read that early
+would stay cached for the request. Logged beside
+`$http_available_dictionary` it gives the hit rate (it is empty both
+for a miss and for a request that sent no dictionary): a miss rate that
+stays high means `Use-As-Dictionary` goes out for files the store
+doesn't register.
 
 `compression_http_version 1.0|1.1` (default `1.1`, gzip_http_version
 parity, settled during the soak): HTTP/1.0 requests defer to core

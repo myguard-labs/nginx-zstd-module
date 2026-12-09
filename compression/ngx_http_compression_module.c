@@ -736,11 +736,11 @@ ngx_http_compression_match_dict(ngx_http_request_t *r,
  * $compression_dict_hit: "1" when this location would elect a
  * dictionary coding for the request, as far as the REQUEST can tell;
  * empty otherwise. That is: the filter is on here, the main request,
- * the protocol floor met and no compression_bypass predicate firing;
- * match_dict() finds the client's Available-Dictionary in this
- * location's store, with every gate it applies (secure context,
- * Sec-Fetch-Site, duplicate headers); and the client names, explicitly,
- * the dictionary coding of a backend that can serve one.
+ * the protocol floor met; match_dict() finds the client's
+ * Available-Dictionary in this location's store, with every gate it
+ * applies (secure context, Sec-Fetch-Site, duplicate headers); and the
+ * client names, explicitly, the dictionary coding of a backend that
+ * can serve one.
  *
  * What only the response decides (types, lengths, status,
  * no-transform) is left to the header filter. So is the election
@@ -748,6 +748,13 @@ ngx_http_compression_match_dict(ngx_http_request_t *r,
  * variant (order "br zstd" with dcz but no dcb in Accept-Encoding)
  * still wins there; browsers that hold a dictionary list both
  * dictionary codings.
+ *
+ * compression_bypass is left there too, and must be: this handler runs
+ * in the content phase, before the response headers exist, and nginx
+ * caches a variable for the request on its first read. A predicate
+ * over $sent_http_content_type read here is cached empty, and the
+ * header filter then never sees it fire (02-dict-negotiation.t
+ * TEST 15i). So nothing in this handler reads a variable.
  *
  * Its reader is compression_static_dict_bypass. Standing the static
  * handler aside for a dictionary this store doesn't hold (none
@@ -779,8 +786,6 @@ ngx_http_compression_dict_hit_variable(ngx_http_request_t *r,
         || r != r->main
         || r->http_version < conf->http_version
         || conf->order == NULL
-        || (conf->bypass != NULL
-            && ngx_http_test_predicates(r, conf->bypass) != NGX_OK)
         || ngx_http_compression_match_dict(r, conf) == NULL)
     {
         return NGX_OK;

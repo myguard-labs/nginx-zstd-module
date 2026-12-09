@@ -785,9 +785,9 @@ split": the two modules never link to each other (a dynamic build ships
 separate .so files, either loads alone, and the static one links nothing
 by design). The channel nginx offers between unlinked modules is a
 variable, so the filter now defines `$compression_dict_hit` ("1" or
-empty: on here, main request, protocol floor met, no compression_bypass
-predicate firing, match_dict() hits with every gate it applies, and the
-client explicitly accepts a dict-ready backend's dictionary coding). The
+empty: on here, main request, protocol floor met, match_dict() hits
+with every gate it applies, and the client explicitly accepts a
+dict-ready backend's dictionary coding). The
 static module looks it up BY NAME in its postconfiguration, scanning
 cmcf->variables_keys: every preconfiguration, where variables are added,
 has run by then, and ngx_http_variables_init_vars(), which frees the
@@ -798,18 +798,40 @@ Available-Dictionary alone, as before (another module, the parent's
 standalone zstd filter, may still negotiate dcz there). The variable is
 NOCACHEABLE because it answers for the location reading it.
 
+Two things about nginx variables the first cut got wrong, both caught
+in review before a push and both pinned:
+
+- The flag alone does nothing for an indexed read.
+  ngx_http_get_indexed_variable() returns whatever the request cached,
+  NOCACHEABLE or not; only ngx_http_get_flushed_variable() re-evaluates.
+  Read the first way, a request redirected from a location that holds
+  the dictionary into one that does not (error_page 404 here) stood
+  aside there too and got zstd per request instead of the sidecar. The
+  static handler reads it flushed (TEST 15j).
+- The handler evaluated the compression_bypass predicates, to keep the
+  sidecar when the filter was going to bypass anyway. But it runs in the
+  content phase, and a predicate over the response (a map on
+  $sent_http_content_type) read there is cached empty for the request:
+  the header filter then never saw it fire, and a client holding a
+  dictionary got dcz from a location whose bypass covered every other
+  client. The handler reads no variable now (TEST 15i); a request whose
+  bypass does fire, with a held dictionary, stands aside and is served
+  identity, as it was before the variable existed.
+
 Not mirrored, deliberately: what only the response decides (types,
-lengths, status, no-transform), and the election order — a base coding
-the client accepts ahead of the dictionary variant still wins in the
-header filter (browsers holding a dictionary list both dcz and dcb). The
-secure-context ack that 29 could not read is now applied, inside
-match_dict(), by the module that owns it.
+lengths, status, no-transform), compression_bypass (above), and the
+election order — a base coding the client accepts ahead of the
+dictionary variant still wins in the header filter (browsers holding a
+dictionary list both dcz and dcb). The secure-context ack that 29 could
+not read is now applied, inside match_dict(), by the module that owns
+it.
 
 Pinned: 02-dict-negotiation.t TEST 15c (a miss keeps the sidecar, the
 old tradeoff inverted), 15d (a held dictionary the Sec-Fetch-Site gate
 refuses), 15e (filter off in the location), 15f (always mode still
-stands aside for a hit), 15g/15h (the variable itself); 03-static.t
-TEST 28 and 32 (filter unconfigured: the sidecar). The filter-less
+stands aside for a hit), 15g/15h (the variable itself), 15i/15j (the
+two above); 03-static.t TEST 28 and 32 (filter unconfigured: the
+sidecar). The filter-less
 cycle and both load orders run on the dynamic build in the testkit job
 (tools/test_dict_hit_dynamic.sh): the suites' static build cannot
 unload the filter.

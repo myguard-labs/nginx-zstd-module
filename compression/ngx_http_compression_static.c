@@ -1076,6 +1076,12 @@ probe_done:
  * filter has no variable to read and answers yes: standing aside on
  * Available-Dictionary alone, the behavior before the variable existed.
  * A failed read answers no, which keeps the sidecar.
+ *
+ * Read with ngx_http_get_flushed_variable(): the variable answers for
+ * the location reading it, and ngx_http_get_indexed_variable() returns
+ * a value cached earlier in the request whatever its NOCACHEABLE flag,
+ * so after an internal redirect it would repeat the answer of the
+ * location the request came from.
  */
 static ngx_flag_t
 ngx_http_compression_static_dict_hit(ngx_http_request_t *r)
@@ -1090,7 +1096,7 @@ ngx_http_compression_static_dict_hit(ngx_http_request_t *r)
         return 1;
     }
 
-    vv = ngx_http_get_indexed_variable(r, smcf->dict_hit_index);
+    vv = ngx_http_get_flushed_variable(r, smcf->dict_hit_index);
 
     return vv != NULL && !vv->not_found && vv->len == 1 && vv->data[0] == '1';
 }

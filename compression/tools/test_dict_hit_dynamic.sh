@@ -93,7 +93,8 @@ EOF
 }
 
 start() {
-    : >"$work/logs/error.log"
+    # error.log is never truncated: the check at the end reads all
+    # three loads, not only the last
     if ! "$nginx" -p "$work" -c conf/nginx.conf -t -q 2>"$work/t.err"; then
         echo "FAIL: $1: nginx -t: $(cat "$work/t.err")" >&2
         failures=$((failures + 1))

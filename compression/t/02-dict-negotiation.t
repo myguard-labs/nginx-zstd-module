@@ -774,6 +774,90 @@ X-Dict-Hit: <1>
 
 
 
+=== TEST 15i: asking for the hit leaves compression_bypass to the header filter
+# compression_bypass predicates are read by the header filter, when the
+# response headers exist. $sent_http_* variables and a map over one are
+# cached for the request on their first read, so the same predicate
+# read from the content phase, where the static handler asks
+# $compression_dict_hit, would be cached empty and never fire. The
+# second request holds the dictionary and still gets the bypass.
+--- user_files eval
+[ [ "f/app.js" => $::src_js ], [ "app.dict" => $::dict ] ]
+--- http_config
+    compression_dict_file html/app.dict;
+    map $sent_http_content_type $skip_js {
+        default      0;
+        ~javascript  1;
+    }
+--- config
+    location /f/ {
+        compression on;
+        compression_bypass $skip_js;
+        compression_static on;
+        compression_static_dict_bypass on;
+        compression_min_length 1;
+        compression_types text/javascript;
+        default_type text/javascript;
+        root html;
+    }
+--- request eval
+["GET /f/app.js", "GET /f/app.js"]
+--- more_headers eval
+[qq{Accept-Encoding: zstd, dcz},
+ qq{Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::b64:}]
+--- raw_response_headers_unlike eval
+[qr/Content-Encoding/, qr/Content-Encoding/]
+--- response_body eval
+[$::src_js, $::src_js]
+--- no_error_log
+[error]
+
+
+
+=== TEST 15j: the hit is asked again in the location an internal redirect lands in
+# /a/ holds the client's dictionary and has no such file; its 404 is
+# redirected to /b/, which has the file and its sidecar but a store of
+# its own without that dictionary. The answer read in /a/ must not be
+# reused there: /b/ keeps the sidecar.
+--- user_files eval
+[ [ "b/app.js" => $::src_js ], [ "b/app.js.br" => $::br_sidecar ],
+  [ "app.dict" => $::dict ], [ "other.dict" => $::many[0] ] ]
+--- http_config
+    compression_dict_file html/app.dict;
+--- config
+    location /a/ {
+        compression on;
+        compression_static on;
+        compression_static_dict_bypass on;
+        compression_min_length 1;
+        compression_types text/javascript;
+        default_type text/javascript;
+        root html;
+        error_page 404 = /b/app.js;
+    }
+    location /b/ {
+        compression_dict_file html/other.dict;
+        compression on;
+        compression_static on;
+        compression_static_dict_bypass on;
+        compression_min_length 1;
+        compression_types text/javascript;
+        default_type text/javascript;
+        root html;
+    }
+--- request
+GET /a/app.js
+--- more_headers eval
+qq{Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz\nAvailable-Dictionary: :$::b64:}
+--- response_headers
+Content-Encoding: br
+--- response_body eval
+$::br_sidecar
+--- error_log
+a/app.js" failed (2: No such file or directory)
+
+
+
 === TEST 16: Sec-Fetch-Site cross-site refuses the dictionary coding
 # parent parity (RFC 9842 security considerations): dictionaries are
 # same-origin-partitioned secrets — a cross-site response compressed
