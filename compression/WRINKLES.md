@@ -797,6 +797,10 @@ without the filter keeps NGX_ERROR, and its bypass stands aside on
 Available-Dictionary alone, as before (another module, the parent's
 standalone zstd filter, may still negotiate dcz there). The variable is
 NOCACHEABLE because it answers for the location reading it.
+The index is taken only when compression_static_dict_bypass is "on"
+somewhere, noted as the directive is parsed (the parent's
+dict_bypass_enabled latch): nothing else reads the variable, and an
+indexed variable costs every request a slot.
 
 Two things about nginx variables the first cut got wrong, both caught
 in review before a push and both pinned:
@@ -860,6 +864,20 @@ sidecar the client did not take used to leave "Vary: Accept-Encoding"
 beside the filter's combined line in a dictionary location, two lines,
 the split 29 was avoiding; the helper widens that line or withdraws the
 gzip_vary delegation, so that is one line too (TEST 15n).
+
+Considered and left alone: a location with the bypass on and no
+dictionaries (or the filter off) treats every dictionary-carrying
+request as a miss, so its sidecar gets the three-field line although no
+other dictionary could have changed the answer there. A third value of
+the variable, "no negotiation here at all", would let the handler keep
+the plain Accept-Encoding line. It would also mean deriving, a second
+time and outside match_dict(), the conditions under which the filter
+could negotiate, and the two ways of getting that wrong are not equal:
+too many fields costs a shared cache a few duplicate entries of one
+sidecar, for dictionary-carrying requests only, in a location whose
+configuration is a transitional state or a mistake; too few is the
+under-declared Vary the corrections above were for. The parent's
+handler over-declares in exactly the same case.
 
 Not mirrored, deliberately: what only the response decides (types,
 lengths, status, no-transform), compression_bypass (above), and the

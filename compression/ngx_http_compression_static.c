@@ -91,6 +91,15 @@ typedef struct {
     ngx_flag_t     any_enabled;
 
     /*
+     * "compression_static_dict_bypass on" parsed anywhere, latched the
+     * same way (ngx_http_compression_static_set_dict_bypass_slot). When
+     * it stays clear nothing reads the filter's $compression_dict_hit,
+     * and postconfiguration does not take an index for it: an indexed
+     * variable costs every request a slot in r->variables.
+     */
+    ngx_flag_t     dict_bypass_enabled;
+
+    /*
      * Worker-lifetime directio scratch (parent #210). Cycle-owned ON
      * PURPOSE: the buffer is allocated from the cycle pool, and keeping
      * its bookkeeping in file-scope static variables would let an in-process
@@ -165,8 +174,9 @@ typedef struct {
     /*
      * The filter's $compression_dict_hit, by index, or NGX_ERROR when
      * this cycle has no filter module to define it (a static-only
-     * build or load). compression_static_dict_bypass reads it before
-     * standing aside; see ngx_http_compression_static_init.
+     * build or load) or no location turns the bypass on.
+     * compression_static_dict_bypass reads it before standing aside;
+     * see ngx_http_compression_static_init.
      */
     ngx_int_t      dict_hit_index;
 } ngx_http_compression_static_main_conf_t;
@@ -176,6 +186,8 @@ static char *ngx_http_compression_static_order(ngx_conf_t *cf,
     ngx_command_t *cmd, void *conf);
 static void *ngx_http_compression_static_create_main_conf(ngx_conf_t *cf);
 static char *ngx_http_compression_static_set_enable_slot(ngx_conf_t *cf,
+    ngx_command_t *cmd, void *conf);
+static char *ngx_http_compression_static_set_dict_bypass_slot(ngx_conf_t *cf,
     ngx_command_t *cmd, void *conf);
 static ngx_int_t ngx_http_compression_static_default_order(ngx_conf_t *cf,
     ngx_http_compression_static_conf_t *conf);
@@ -212,7 +224,7 @@ static ngx_command_t  ngx_http_compression_static_commands[] = {
 
     { ngx_string("compression_static_dict_bypass"),
       NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_CONF_FLAG,
-      ngx_conf_set_flag_slot,
+      ngx_http_compression_static_set_dict_bypass_slot,
       NGX_HTTP_LOC_CONF_OFFSET,
       offsetof(ngx_http_compression_static_conf_t, dict_bypass),
       NULL },
@@ -1589,6 +1601,40 @@ ngx_http_compression_static_set_enable_slot(ngx_conf_t *cf,
 }
 
 
+/*
+ * "compression_static_dict_bypass on|off": the standard flag slot plus
+ * the same parse-time latch, of dict_bypass_enabled, for every "on"
+ * parsed at any level (the parent's zstd_static_dict_bypass does the
+ * same). Postconfiguration reads it to decide whether the filter's
+ * $compression_dict_hit is worth an index.
+ */
+static char *
+ngx_http_compression_static_set_dict_bypass_slot(ngx_conf_t *cf,
+    ngx_command_t *cmd, void *conf)
+{
+    ngx_str_t                                *value;
+    char                                     *rc;
+    ngx_http_compression_static_main_conf_t  *smcf;
+
+    rc = ngx_conf_set_flag_slot(cf, cmd, conf);
+    if (rc != NGX_CONF_OK) {
+        return rc;
+    }
+
+    /* the flag slot accepted "on" or "off", in any case */
+    value = cf->args->elts;
+    if (value[1].len == 2
+        && ngx_strncasecmp(value[1].data, (u_char *) "on", 2) == 0)
+    {
+        smcf = ngx_http_conf_get_module_main_conf(cf,
+                                        ngx_http_compression_static_module);
+        smcf->dict_bypass_enabled = 1;
+    }
+
+    return NGX_CONF_OK;
+}
+
+
 static void *
 ngx_http_compression_static_create_conf(ngx_conf_t *cf)
 {
@@ -1684,8 +1730,12 @@ ngx_http_compression_static_init(ngx_conf_t *cf)
      * without the filter keeps NGX_ERROR, and the bypass stands aside on
      * Available-Dictionary alone, as it always has: another module (the
      * parent's standalone zstd filter) may still negotiate dcz there.
+     *
+     * Only when some location turns the bypass on (dict_bypass_enabled):
+     * nothing else reads the variable, and an index taken here costs
+     * every request a slot whether or not it is ever read.
      */
-    if (cmcf->variables_keys != NULL) {
+    if (smcf->dict_bypass_enabled && cmcf->variables_keys != NULL) {
         ngx_uint_t        n;
         ngx_hash_key_t   *key;
 

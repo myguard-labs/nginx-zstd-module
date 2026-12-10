@@ -1051,6 +1051,40 @@ qr/Vary:.*Vary:/s
 
 
 
+=== TEST 15o: a bypass turned on above the location still asks the filter
+# compression_static_dict_bypass at server level, inherited. The static
+# module takes the variable's index only when the directive is "on"
+# somewhere, noted as it is parsed at any level; if that missed this
+# spelling, the handler would have nothing to ask and stand aside for
+# the unknown dictionary too, and the second response would be zstd
+# compressed per request instead of the sidecar.
+--- user_files eval
+[ [ "f/app.js" => $::src_js ], [ "f/app.js.br" => $::br_sidecar ],
+  [ "app.dict" => $::dict ] ]
+--- http_config
+    compression_dict_file html/app.dict;
+--- config
+    compression_static_dict_bypass on;
+
+    location /f/ {
+        compression on;
+        compression_static on;
+        compression_min_length 1;
+        compression_types text/javascript;
+        default_type text/javascript;
+        root html;
+    }
+--- request eval
+["GET /f/app.js", "GET /f/app.js"]
+--- more_headers eval
+[qq{Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz\nAvailable-Dictionary: :$::b64:},
+ qq{Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz\nAvailable-Dictionary: :$::bad_b64:}]
+--- response_headers eval
+["Content-Encoding: dcz", "Content-Encoding: br"]
+--- no_error_log
+[error]
+
+
 === TEST 16: Sec-Fetch-Site cross-site refuses the dictionary coding
 # parent parity (RFC 9842 security considerations): dictionaries are
 # same-origin-partitioned secrets — a cross-site response compressed
