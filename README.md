@@ -51,6 +51,7 @@ This is a hardened fork: every PR is exercised against **nginx mainline**, the f
   * [$zstd_bytes_in](#zstd_bytes_in)
   * [$zstd_bytes_out](#zstd_bytes_out)
   * [$zstd_dcz_dicts_hashed](#zstd_dcz_dicts_hashed)
+  * [$zstd_dcz_dict_hit](#zstd_dcz_dict_hit)
 * [Compatibility](#compatibility)
 * [Testing & CI](#testing--ci)
 * [Benchmarks](#benchmarks)
@@ -1257,7 +1258,7 @@ Controls how pre-compressed `.zst` files are served.
 |---|---|
 | `off` | Disabled. Always serve the original file. |
 | `on` | Check whether the client supports zstd (`Accept-Encoding: zstd`). If yes and a `.zst` file exists, serve it. Otherwise fall back to the original. Emits `Vary: Accept-Encoding` automatically on both outcomes. |
-| `always` | Serve the `.zst` file if it exists regardless of `Accept-Encoding`, except for dictionary-aware requests when [`zstd_static_dict_bypass`](#zstd_static_dict_bypass) is enabled. Use this when you know all other clients support zstd (e.g. internal services). |
+| `always` | Serve the `.zst` file if it exists regardless of `Accept-Encoding`, except for a request the filter module would answer with `dcz` when [`zstd_static_dict_bypass`](#zstd_static_dict_bypass) is enabled. Use this when you know all other clients support zstd (e.g. internal services). |
 
 When set to `on`, the module emits a `Vary: Accept-Encoding` response header itself as soon as a `.zst` sibling makes the URI depend on `Accept-Encoding` — including on the fallback path where the client does not accept zstd and the original file is served. Correct caching by proxies and CDNs therefore does not require [`gzip_vary`](https://nginx.org/en/docs/http/ngx_http_gzip_module.html#gzip_vary); setting `gzip_vary on` is compatible and never produces a duplicate header. With [`zstd_static_dict_bypass`](#zstd_static_dict_bypass) off, `zstd_static always` ignores `Accept-Encoding` and emits no `Vary`; the opt-in bypass is the exception described below.
 
@@ -1267,8 +1268,9 @@ When set to `on`, the module emits a `Vary: Accept-Encoding` response header its
 > including requests with no `Accept-Encoding`, `Accept-Encoding: identity`,
 > or `Accept-Encoding: zstd;q=0`. It suppresses `Vary: Accept-Encoding` and
 > performs no content-coding negotiation. With the
-> bypass on, matching dictionary-aware requests stand aside with the complete
-> cache key instead. `always` is safe only when every non-bypassed client is
+> bypass on, a request that carries a dictionary and an explicit `dcz` gets
+> the complete cache key instead, and stands aside when the filter module
+> would answer it with `dcz`. `always` is safe only when every non-bypassed client is
 > guaranteed to decode zstd — for example,
 > internal service-to-service calls where you control both ends.
 
@@ -1299,22 +1301,40 @@ zstd -3 -k /var/www/static/app.js   # creates app.js.zst alongside app.js
 **Default:** `zstd_static_dict_bypass off;`
 **Context:** `http, server, location`
 
-When enabled, `zstd_static` stands aside for a main request that carries any
-`Available-Dictionary` header and explicitly accepts `dcz` with a non-zero
-weight. This lets [`zstd_dcz_dict_file`](#zstd_dcz_dict_file) negotiate a
-dictionary response instead of having the content-phase static handler serve
-the plain `.zst` sidecar first. The check applies in both `zstd_static on` and
-`zstd_static always` modes. Before declining it emits the complete
-`Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site` cache key; the
-filter reuses those idempotent fields when it runs, while an identity fallback
-remains partitioned correctly when the filter is disabled or ineligible.
+When enabled, `zstd_static` stands aside for a main request that carries
+exactly one `Available-Dictionary` header and explicitly accepts `dcz` with a
+non-zero weight, provided the filter module would answer it with `dcz`. This
+lets [`zstd_dcz_dict_file`](#zstd_dcz_dict_file) negotiate a dictionary
+response instead of having the content-phase static handler serve the plain
+`.zst` sidecar first. The check applies in both `zstd_static on` and
+`zstd_static always` modes.
 
-The directive is deliberately off by default. It is only a routing hint: the
-static module does not validate the advertised digest, dictionary store match,
-secure context, or origin policy. If any later dcz gate rejects the request,
-the filter produces an ordinary zstd or identity response instead of returning
-to the skipped sidecar. Enable it only on locations whose dictionary-aware
-clients should prefer runtime dcz negotiation over a precompressed sidecar.
+The static module cannot read the filter module's dictionary store or its
+gates, so it asks: the filter module defines
+[`$zstd_dcz_dict_hit`](#zstd_dcz_dict_hit), and the static handler stands
+aside only when that is `1`. A request whose dictionary the store does not
+hold, whose secure-context or `Sec-Fetch-Site` gate refuses it, or that lands
+in a location with `zstd off`, keeps its sidecar. Before that check the
+handler asked nothing, and every such request lost the sidecar to per-request
+zstd or identity. A browser advertises whatever dictionary a
+`Use-As-Dictionary` response once told it to keep, so a store that registers
+only some releases, locales or files sees these requests routinely.
+
+Either way the handler first emits the complete
+`Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site` cache key, since
+which response the URI gets now depends on those fields; the filter reuses the
+idempotent fields when it runs.
+
+The directive is deliberately off by default. What only the response decides
+is still the filter's: if the status, the type, a length limit,
+`Cache-Control: no-transform` or a [`zstd_bypass`](#zstd_bypass) predicate
+turns the response down after the handler stood aside, the filter produces an
+ordinary zstd or identity response instead of returning to the skipped
+sidecar. Without the filter module in the configuration there is no variable
+to ask, and the handler stands aside on the request headers alone; nginx
+warns about that configuration at load. Enable the directive only on
+locations whose dictionary-aware clients should prefer runtime dcz
+negotiation over a precompressed sidecar.
 
 ---
 
@@ -1372,6 +1392,30 @@ add_header X-Dcz-Dicts-Hashed $zstd_dcz_dicts_hashed;
 
 The regression suite asserts on this variable because the trusted-literal
 skip is otherwise unobservable when a supplied hash matches the file.
+
+## $zstd_dcz_dict_hit
+
+`1` when the filter module would answer the request with `dcz` in the current
+location, as far as the request can tell; empty otherwise. That is: `zstd` is
+on there, it is a main request in a secure context, `Accept-Encoding` names
+`dcz` explicitly, and the one `Available-Dictionary` header carries the
+SHA-256 of a dictionary the location's
+[`zstd_dcz_dict_file`](#zstd_dcz_dict_file) list holds, with a
+`Sec-Fetch-Site` the filter accepts. What the response decides (status, type,
+lengths, `no-transform`, [`zstd_bypass`](#zstd_bypass)) is not part of it.
+
+[`zstd_static_dict_bypass`](#zstd_static_dict_bypass) reads it to decide
+whether to stand aside. Logged beside `$http_available_dictionary` it also
+gives the dictionary hit rate; it is empty both for a miss and for a request
+that sent no dictionary, so the header is what tells the two apart:
+
+```nginx
+log_format dcz '$request dict="$http_available_dictionary" '
+               'hit="$zstd_dcz_dict_hit"';
+```
+
+A miss rate that stays high means `Use-As-Dictionary` goes out for files the
+dictionary list does not register.
 
 ---
 

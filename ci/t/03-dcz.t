@@ -40,7 +40,12 @@ add_block_preprocessor(sub {
     my $block = shift;
 
     if (@dynamic_modules) {
-        my $main_config = join "\n", map { "load_module $_;" } @dynamic_modules;
+        # Blocks named "static-first" load the static module ahead of the
+        # filter module, the reverse of every other block. Only a dynamic
+        # build can express that; a compiled-in build runs them unchanged.
+        my @load = (defined($block->name) && $block->name =~ /static-first/)
+            ? reverse @dynamic_modules : @dynamic_modules;
+        my $main_config = join "\n", map { "load_module $_;" } @load;
         $block->set_value("main_config", $main_config);
     }
 
@@ -1286,6 +1291,275 @@ GET /test
 ETag: W/"5be17d33-e95a"
 Content-Encoding: dcz
 Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site
+--- no_error_log
+[error]
+
+
+
+=== TEST 46b: dictionary bypass keeps the sidecar for a dictionary the store does not hold
+# The request carries Available-Dictionary and dcz, so the static handler
+# used to stand aside; the filter then missed its store and compressed the
+# file per request (TEST 3's fallback) while test.zst sat on disk. The
+# handler asks $zstd_dcz_dict_hit first now. Content-Length and the strong
+# ETag are the sidecar's; the complete Vary key stays, because which
+# response this URI gets depends on Available-Dictionary.
+--- config
+    location /test {
+        zstd on;
+        zstd_types *;
+        zstd_min_length 1;
+        zstd_static on;
+        zstd_static_dict_bypass on;
+        zstd_dcz_dict_file $TEST_NGINX_PERL_PATH/suite/dcz-dict;
+        root $TEST_NGINX_PERL_PATH/suite;
+    }
+--- request
+GET /test
+--- more_headers eval
+"Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::bad_b64:"
+--- response_headers
+Content-Length: 3717
+ETag: "5be17d33-e85"
+Content-Encoding: zstd
+Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site
+--- no_error_log
+[error]
+
+
+
+=== TEST 46c: dictionary bypass keeps the sidecar when Sec-Fetch-Site refuses the dictionary
+# The store holds the dictionary, but the filter refuses dcz for a
+# cross-site request, so standing aside would only trade the sidecar for
+# per-request zstd.
+--- config
+    location /test {
+        zstd on;
+        zstd_types *;
+        zstd_min_length 1;
+        zstd_static on;
+        zstd_static_dict_bypass on;
+        zstd_dcz_dict_file $TEST_NGINX_PERL_PATH/suite/dcz-dict;
+        root $TEST_NGINX_PERL_PATH/suite;
+    }
+--- request
+GET /test
+--- more_headers eval
+"Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::dict_b64:\nSec-Fetch-Site: cross-site"
+--- response_headers
+Content-Length: 3717
+ETag: "5be17d33-e85"
+Content-Encoding: zstd
+Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site
+--- no_error_log
+[error]
+
+
+
+=== TEST 46d: dictionary bypass keeps the sidecar where zstd is off
+# The dictionary is inherited into the location, but the filter is off
+# there: nothing would negotiate, and standing aside served identity.
+--- config
+    zstd_dcz_dict_file $TEST_NGINX_PERL_PATH/suite/dcz-dict;
+
+    location /test {
+        zstd off;
+        zstd_static on;
+        zstd_static_dict_bypass on;
+        root $TEST_NGINX_PERL_PATH/suite;
+    }
+--- request
+GET /test
+--- more_headers eval
+"Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::dict_b64:"
+--- response_headers
+Content-Length: 3717
+ETag: "5be17d33-e85"
+Content-Encoding: zstd
+--- no_error_log
+[error]
+
+
+
+=== TEST 46e: dictionary bypass still overrides zstd_static always for a held dictionary
+--- config
+    location /test {
+        zstd on;
+        zstd_types *;
+        zstd_min_length 1;
+        zstd_static always;
+        zstd_static_dict_bypass on;
+        zstd_dcz_dict_file $TEST_NGINX_PERL_PATH/suite/dcz-dict;
+        root $TEST_NGINX_PERL_PATH/suite;
+    }
+--- request
+GET /test
+--- more_headers eval
+"Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::dict_b64:"
+--- response_headers
+! Content-Length
+ETag: W/"5be17d33-e95a"
+Content-Encoding: dcz
+Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site
+--- no_error_log
+[error]
+
+
+
+=== TEST 46f: a HEAD for a held dictionary advertises dcz, as its GET does
+# The static handler stands aside for the HEAD exactly as for the GET
+# (TEST 46), and the filter answers with the same Content-Encoding and
+# validators.
+--- config
+    location /test {
+        zstd on;
+        zstd_types *;
+        zstd_min_length 1;
+        zstd_static on;
+        zstd_static_dict_bypass on;
+        zstd_dcz_dict_file $TEST_NGINX_PERL_PATH/suite/dcz-dict;
+        root $TEST_NGINX_PERL_PATH/suite;
+    }
+--- request
+HEAD /test
+--- more_headers eval
+"Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::dict_b64:"
+--- response_headers
+! Content-Length
+ETag: W/"5be17d33-e95a"
+Content-Encoding: dcz
+Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site
+--- no_error_log
+[error]
+
+
+
+=== TEST 46g: $zstd_dcz_dict_hit is "1" for a held dictionary and empty otherwise
+# A held dictionary; one the store does not hold; and a held one the client
+# does not ask to be sent as dcz.
+--- config
+    location /t {
+        zstd on;
+        zstd_min_length 16;
+        zstd_dcz_dict_file $TEST_NGINX_PERL_PATH/suite/dcz-dict;
+        default_type text/plain;
+        add_header X-Dict-Hit "<$zstd_dcz_dict_hit>";
+        return 200 "hello dcz world, hello dcz world, hello dcz world\n";
+    }
+--- request eval
+["GET /t", "GET /t", "GET /t"]
+--- more_headers eval
+["Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::dict_b64:",
+ "Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::bad_b64:",
+ "Accept-Encoding: zstd\nAvailable-Dictionary: :$::dict_b64:"]
+--- response_headers eval
+["Content-Encoding: dcz\nX-Dict-Hit: <1>",
+ "Content-Encoding: zstd\nX-Dict-Hit: <>",
+ "Content-Encoding: zstd\nX-Dict-Hit: <>"]
+--- no_error_log
+[error]
+
+
+
+=== TEST 46h: asking for the hit leaves zstd_bypass to the header filter
+# zstd_bypass predicates are read by the header filter, once the response
+# headers exist. $sent_http_content_type, and a map over it, are cached for
+# the request on their first read, so the same predicate read in the
+# content phase, where the static handler asks $zstd_dcz_dict_hit, would be
+# cached empty and never fire. The second request holds the dictionary and
+# is bypassed all the same. dcz-dict has no sidecar, so both responses come
+# from the filter's side.
+--- http_config
+    map $sent_http_content_type $skip_plain {
+        default  0;
+        ~plain   1;
+    }
+--- config
+    location /dcz-dict {
+        zstd on;
+        zstd_types *;
+        zstd_min_length 1;
+        zstd_bypass $skip_plain;
+        zstd_static on;
+        zstd_static_dict_bypass on;
+        zstd_dcz_dict_file $TEST_NGINX_PERL_PATH/suite/dcz-dict;
+        default_type text/plain;
+        root $TEST_NGINX_PERL_PATH/suite;
+    }
+--- request eval
+["GET /dcz-dict", "GET /dcz-dict"]
+--- more_headers eval
+["Accept-Encoding: zstd, dcz",
+ "Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::dict_b64:"]
+--- raw_response_headers_unlike eval
+[qr/Content-Encoding/, qr/Content-Encoding/]
+--- error_code eval
+[200, 200]
+--- no_error_log
+[error]
+
+
+
+=== TEST 46i: the hit is asked again in the location an internal redirect lands in
+# /a/ holds the client's dictionary and has no such file; its 404 is
+# redirected to /test, whose own dictionary list does not include it. The
+# answer read in /a/ must not be reused there: /test keeps its sidecar.
+--- config
+    location /a/ {
+        zstd on;
+        zstd_types *;
+        zstd_min_length 1;
+        zstd_static on;
+        zstd_static_dict_bypass on;
+        zstd_dcz_dict_file $TEST_NGINX_PERL_PATH/suite/dcz-dict;
+        root $TEST_NGINX_PERL_PATH/suite;
+        error_page 404 = /test;
+    }
+    location = /test {
+        zstd on;
+        zstd_types *;
+        zstd_min_length 1;
+        zstd_static on;
+        zstd_static_dict_bypass on;
+        zstd_dcz_dict_file $TEST_NGINX_DCZ_MANYDIR/d1;
+        root $TEST_NGINX_PERL_PATH/suite;
+    }
+--- request
+GET /a/missing
+--- more_headers eval
+"Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::dict_b64:"
+--- response_headers
+Content-Length: 3717
+ETag: "5be17d33-e85"
+Content-Encoding: zstd
+--- error_log
+a/missing" failed (2: No such file or directory)
+
+
+
+=== TEST 46j: static-first load order: the bypass still finds the filter's variable
+# The static module looks $zstd_dcz_dict_hit up by name in its
+# postconfiguration. Every module's preconfiguration, where the filter adds
+# the variable, runs first whatever the load order, so the answer is the
+# same with the static module loaded ahead of the filter: dcz for a held
+# dictionary, the sidecar for one the store does not hold.
+--- config
+    location /test {
+        zstd on;
+        zstd_types *;
+        zstd_min_length 1;
+        zstd_static on;
+        zstd_static_dict_bypass on;
+        zstd_dcz_dict_file $TEST_NGINX_PERL_PATH/suite/dcz-dict;
+        root $TEST_NGINX_PERL_PATH/suite;
+    }
+--- request eval
+["GET /test", "GET /test"]
+--- more_headers eval
+["Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::dict_b64:",
+ "Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::bad_b64:"]
+--- response_headers eval
+["Content-Encoding: dcz\nETag: W/\"5be17d33-e95a\"",
+ "Content-Encoding: zstd\nETag: \"5be17d33-e85\"\nContent-Length: 3717"]
 --- no_error_log
 [error]
 
