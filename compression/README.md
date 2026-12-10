@@ -235,11 +235,15 @@ sidecar for a per-request compression in the base coding. The two
 modules never link to each other: the static module finds the variable
 by name at configuration load, and a cycle without the filter (a
 static-only load) stands aside on `Available-Dictionary` alone, as
-before. A sidecar kept this way goes out under the filter's own
+before. Either way the response carries the filter's own
 `Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site` line, as
-one line: with a dictionary the store holds, the same URI and
-`Accept-Encoding` get a dictionary coding instead, so a shared cache
-must not key that sidecar on `Accept-Encoding` alone. Opt-in per
+one line. A sidecar kept on a miss has it because, with a dictionary
+the store holds, the same URI and `Accept-Encoding` get a dictionary
+coding instead, so a shared cache must not key that sidecar on
+`Accept-Encoding` alone. And the handler emits it before it stands
+aside, so it is also on the response when the filter then declines it
+(a type or a length it does not compress) or is not loaded at all;
+that identity body used to go out with no `Vary`. Opt-in per
 location — emit it beside `compression_dict_file` — and default off,
 so static-only deployments never serve identity to dict-capable
 clients.

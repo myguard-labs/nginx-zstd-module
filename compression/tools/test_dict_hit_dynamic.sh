@@ -66,6 +66,8 @@ printf 'BR-SIDECAR-MARKER' >"$work/html/f/app.js.br"
 for _ in $(seq 1 40); do printf "const shared = 'dict-hit fixture material';\n"; done >"$work/html/app.dict"
 hit=$(openssl dgst -sha256 -binary "$work/html/app.dict" | base64 | tr -d '\n')
 miss=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+# the one Vary line every response to such a request carries
+dict_vary='Accept-Encoding, Available-Dictionary, Sec-Fetch-Site'
 
 # write_conf LOAD_MODULE_LINES HTTP_LINES LOCATION_LINES
 write_conf() {
@@ -112,9 +114,9 @@ start() {
     return 1
 }
 
-# check LABEL AVAILABLE_DICTIONARY WANT_CODING [WANT_BODY]
+# check LABEL AVAILABLE_DICTIONARY WANT_CODING [WANT_BODY [WANT_VARY]]
 check() {
-    local got body
+    local got body vary
     curl -s -D "$work/h" -o "$work/b" \
         -H 'Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz' \
         -H "Available-Dictionary: :$2:" "http://127.0.0.1:$port/f/app.js"
@@ -134,6 +136,15 @@ check() {
             return
         fi
     fi
+    if [ -n "${5:-}" ]; then
+        # every Vary line, joined: one line is the whole expectation
+        vary=$({ grep -i '^vary:' "$work/h" || true; } | tr -d '\r' | sed 's/^[Vv]ary: //' | paste -sd'|' -)
+        if [ "$vary" != "$5" ]; then
+            echo "FAIL: $1: Vary is \"$vary\", want \"$5\"" >&2
+            failures=$((failures + 1))
+            return
+        fi
+    fi
     echo "ok: $1: $got"
 }
 
@@ -146,9 +157,10 @@ filter_location='compression on;
 # 1. The static module alone.
 write_conf "load_module $static_so;" "" ""
 if start "static alone"; then
-    # with nothing to ask, held and unknown dictionaries alike
-    check "static alone, a dictionary: stands aside as before" "$hit" identity
-    check "static alone, an unknown dictionary: stands aside as before" "$miss" identity
+    # with nothing to ask, held and unknown dictionaries alike; the identity
+    # response still says which request fields chose it
+    check "static alone, a dictionary: stands aside as before" "$hit" identity "" "$dict_vary"
+    check "static alone, an unknown dictionary: stands aside as before" "$miss" identity "" "$dict_vary"
     stop
 fi
 
@@ -162,8 +174,8 @@ load_module $static_so;"; fi
     done
     write_conf "$lines" "$filter_http" "$filter_location"
     if start "$order"; then
-        check "$order: a held dictionary: dcz" "$hit" dcz
-        check "$order: an unknown dictionary keeps the sidecar" "$miss" br BR-SIDECAR-MARKER
+        check "$order: a held dictionary: dcz" "$hit" dcz "" "$dict_vary"
+        check "$order: an unknown dictionary keeps the sidecar" "$miss" br BR-SIDECAR-MARKER "$dict_vary"
         stop
     fi
 done

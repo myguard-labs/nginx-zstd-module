@@ -1150,7 +1150,9 @@ ngx_http_compression_static_handler(ngx_http_request_t *r)
      * deployment never serves identity to dict-capable clients. The
      * check runs BEFORE the Vary delegation below on purpose: a
      * declined request must not carry a delegated AE line beside the
-     * filter's combined one (the split-Vary cache hazard).
+     * filter's combined one (the split-Vary cache hazard). The handler
+     * emits that combined line itself as it stands aside, so the
+     * response has it whatever the filter then does.
      *
      * Only for a dictionary the filter holds: an Available-Dictionary
      * that missed the store used to forfeit the sidecar for a
@@ -1226,6 +1228,21 @@ ngx_http_compression_static_handler(ngx_http_request_t *r)
                         &ngx_http_compression_static_dcb, 0) > 0))
             {
                 if (ngx_http_compression_static_dict_hit(r)) {
+                    /*
+                     * The three-field Vary goes out here, before the
+                     * filter is reached (parent #222's static-side
+                     * push, which this port lacked): if the filter
+                     * declines the response after all, or no filter
+                     * module is loaded, the identity body that follows
+                     * was still chosen on Available-Dictionary, and
+                     * without this it carried no Vary at all. The
+                     * filter emits the same line through the same
+                     * helper, so one line results either way.
+                     */
+                    if (ngx_http_compression_vary_dict(r) != NGX_OK) {
+                        return NGX_HTTP_INTERNAL_SERVER_ERROR;
+                    }
+
                     ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log,
                                    0, "compression static: standing aside "
                                    "for dictionary negotiation");

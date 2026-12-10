@@ -2168,18 +2168,14 @@ ngx_http_compression_emit_vary(ngx_http_request_t *r,
     ngx_http_compression_conf_t *conf)
 {
     if (conf->dicts != NULL && conf->dicts->nelts > 0) {
-        ngx_table_elt_t  *v;
-
-        v = ngx_list_push(&r->headers_out.headers);
-        if (v == NULL) {
-            return NGX_ERROR;
-        }
-        v->hash = 1;
-        v->next = NULL;
-        ngx_str_set(&v->key, "Vary");
-        ngx_str_set(&v->value, NGX_HTTP_COMPRESSION_DICT_VARY);
-
-        return NGX_OK;
+        /*
+         * Through the shared helper, not a push of its own: the static
+         * module's dictionary bypass emits the same line before it
+         * stands aside, and a usable sidecar this request did not take
+         * leaves an Accept-Encoding line behind. Either way one line
+         * results (ngx_http_compression_vary_dict).
+         */
+        return ngx_http_compression_vary_dict(r);
     }
 
     return ngx_http_compression_vary(r);

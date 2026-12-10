@@ -841,6 +841,26 @@ dictionary for the URL, so that field already separates it from the
 ones that do. The parent's standalone static module pushes its
 three-field key before it asks, which comes to the same responses.
 
+Looking at why the parent needed no such correction turned up the part
+of its #222 this port never took. The ledger's 222 row recorded the
+main-request gate and nothing else, but #222's static handler also
+pushes the whole key before it declines, so the response has it even
+when the filter never reaches its own push: a type or a length the
+filter does not compress, or no filter module in the cycle. Here the
+handler pushed nothing on that path, deliberately (see 29: no delegated
+line beside the filter's combined one), and such a response went out as
+identity with no Vary at all, into any shared cache as the URI's
+answer for every client. Measured side by side on 2026-12-10 with a
+held dictionary and compression_min_length above the file size: the
+parent's response carried the key, this module's none. The handler now
+emits the combined line as it stands aside, and the filter emits its
+own through the same helper, which leaves a line that already has the
+value alone: still one line. A side effect worth having: a usable
+sidecar the client did not take used to leave "Vary: Accept-Encoding"
+beside the filter's combined line in a dictionary location, two lines,
+the split 29 was avoiding; the helper widens that line or withdraws the
+gzip_vary delegation, so that is one line too (TEST 15n).
+
 Not mirrored, deliberately: what only the response decides (types,
 lengths, status, no-transform), compression_bypass (above), and the
 election order — a base coding the client accepts ahead of the
@@ -855,8 +875,9 @@ refuses), 15e (filter off in the location), 15f (always mode still
 stands aside for a hit), 15g/15h (the variable itself), 15i/15j (the
 two above), 15c/15d/15k/15l (the kept sidecar's Vary: one combined
 line, with and without gzip_vary, after an earlier sidecar varied, and
-in always mode); 03-static.t TEST 28 and 32 (filter unconfigured: the
-sidecar). The filter-less
+in always mode), 15m (the line survives a filter that declines), 15n
+and 15 itself (one line, never two); 03-static.t TEST 28 and 32
+(filter unconfigured: the sidecar). The filter-less
 cycle and both load orders run on the dynamic build in the testkit job
 (tools/test_dict_hit_dynamic.sh): the suites' static build cannot
 unload the filter.

@@ -557,6 +557,8 @@ Content-Encoding: dcz
 $::dcz_re
 --- raw_response_headers_like eval
 qr/Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site/
+--- raw_response_headers_unlike eval
+qr/Vary:.*Vary:/s
 --- no_error_log
 [error]
 
@@ -946,6 +948,104 @@ qr/Vary:.*Vary:/s
  "Content-Encoding: br\n! Vary"]
 --- response_body eval
 [$::br_sidecar, $::br_sidecar]
+--- no_error_log
+[error]
+
+
+
+=== TEST 15m: standing aside leaves the three-field Vary on whatever the filter then sends
+# The static handler stands aside for a held dictionary, and the filter
+# then declines the response anyway: under compression_min_length in
+# /f/, a type it does not compress in /g/. The identity body that goes
+# out was still chosen on Available-Dictionary (a client without the
+# dictionary gets the sidecar), so it must carry the three-field line.
+# It used to carry no Vary at all: the handler pushed nothing before it
+# declined, and the filter never reached its own push. The parent's
+# static module has pushed its key before declining since #222.
+--- user_files eval
+[ [ "f/app.js" => $::src_js ], [ "f/app.js.br" => $::br_sidecar ],
+  [ "g/app.js" => $::src_js ], [ "g/app.js.br" => $::br_sidecar ],
+  [ "app.dict" => $::dict ] ]
+--- http_config
+    compression_dict_file html/app.dict;
+--- config
+    location /f/ {
+        compression on;
+        compression_static on;
+        compression_static_dict_bypass on;
+        compression_min_length 1m;
+        compression_types text/javascript;
+        default_type text/javascript;
+        root html;
+    }
+    location /g/ {
+        compression on;
+        compression_static on;
+        compression_static_dict_bypass on;
+        compression_min_length 1;
+        compression_types text/css;
+        default_type text/javascript;
+        gzip_vary on;
+        root html;
+    }
+--- request eval
+["GET /f/app.js", "GET /g/app.js"]
+--- more_headers eval
+[qq{Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz\nAvailable-Dictionary: :$::b64:},
+ qq{Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz\nAvailable-Dictionary: :$::b64:}]
+--- response_headers eval
+["! Content-Encoding\nVary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site",
+ "! Content-Encoding\nVary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site"]
+--- response_body eval
+[$::src_js, $::src_js]
+--- raw_response_headers_unlike eval
+[qr/Vary:.*Vary:/s, qr/Vary:.*Vary:/s]
+--- no_error_log
+[error]
+
+
+
+=== TEST 15n: a sidecar the client does not take leaves one Vary line, not two
+# No dictionary in the request. The static handler finds a usable .br,
+# emits "Vary: Accept-Encoding" for it as for any usable sidecar, and
+# declines because this client takes zstd only; the filter then
+# compresses in a location with dictionaries, where its Vary is the
+# three-field line. That used to be a second line beside the first. The
+# filter now widens the one already there (/f/, the module's own line)
+# or withdraws the gzip_vary delegation (/g/), so one line goes out.
+--- user_files eval
+[ [ "f/app.js" => $::src_js ], [ "f/app.js.br" => $::br_sidecar ],
+  [ "g/app.js" => $::src_js ], [ "g/app.js.br" => $::br_sidecar ],
+  [ "app.dict" => $::dict ] ]
+--- http_config
+    compression_dict_file html/app.dict;
+--- config
+    location /f/ {
+        compression on;
+        compression_static on;
+        compression_min_length 1;
+        compression_types text/javascript;
+        default_type text/javascript;
+        root html;
+    }
+    location /g/ {
+        compression on;
+        compression_static on;
+        compression_min_length 1;
+        compression_types text/javascript;
+        default_type text/javascript;
+        gzip_vary on;
+        root html;
+    }
+--- request eval
+["GET /f/app.js", "GET /g/app.js"]
+--- more_headers eval
+["Accept-Encoding: zstd", "Accept-Encoding: zstd"]
+--- response_headers eval
+["Content-Encoding: zstd\nVary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site",
+ "Content-Encoding: zstd\nVary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site"]
+--- raw_response_headers_unlike eval
+[qr/Vary:.*Vary:/s, qr/Vary:.*Vary:/s]
 --- no_error_log
 [error]
 

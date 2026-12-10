@@ -494,18 +494,24 @@ ngx_http_compression_vary(ngx_http_request_t *r)
 /*
  * Make NGX_HTTP_COMPRESSION_DICT_VARY the response's Vary line.
  *
- * For the static module's dictionary bypass, when the filter turned the
- * client's dictionary down and the sidecar is served after all. Which of
- * the two that URI answers with depends on Available-Dictionary and
- * Sec-Fetch-Site, so the sidecar must say so: under Accept-Encoding
- * alone, a shared cache would keep serving it to a client whose
- * dictionary the filter does hold.
+ * Three callers, and it is safe for all of them to reach it on one
+ * request. The filter module, for a location with dictionaries. The
+ * static module's dictionary bypass when it stands aside: whatever the
+ * filter then does with the response, including nothing (a type or a
+ * length it declines, or no filter module in the cycle), that response
+ * was chosen on Available-Dictionary and must say so, or the identity
+ * body goes into a shared cache with no Vary at all (the parent's static
+ * module has pushed its key before declining since #222). And the bypass
+ * when the filter turned the client's dictionary down and a sidecar is
+ * served after all: under Accept-Encoding alone, a shared cache would
+ * keep serving that sidecar to a client whose dictionary the filter
+ * does hold.
  *
- * One line, as the filter module emits it. A line with the value
- * "Accept-Encoding" alone, which ngx_http_compression_vary() above pushed
- * for a sidecar earlier in the probe loop, is widened in place, and the
- * r->gzip_vary delegation is withdrawn so the core header filter adds no
- * Accept-Encoding line beside this one.
+ * One line, however many callers. A line that already has the value is
+ * left alone. A line with the value "Accept-Encoding" alone, which
+ * ngx_http_compression_vary() above pushed for a usable sidecar, is
+ * widened in place, and the r->gzip_vary delegation is withdrawn so the
+ * core header filter adds no Accept-Encoding line beside this one.
  */
 static ngx_inline ngx_int_t
 ngx_http_compression_vary_dict(ngx_http_request_t *r)
@@ -537,6 +543,15 @@ ngx_http_compression_vary_dict(ngx_http_request_t *r)
                                sizeof("Vary") - 1) != 0)
         {
             continue;
+        }
+
+        if (h[i].value.len == sizeof(NGX_HTTP_COMPRESSION_DICT_VARY) - 1
+            && ngx_strncasecmp(h[i].value.data,
+                               (u_char *) NGX_HTTP_COMPRESSION_DICT_VARY,
+                               sizeof(NGX_HTTP_COMPRESSION_DICT_VARY) - 1)
+               == 0)
+        {
+            return NGX_OK;
         }
 
         if (h[i].value.len == sizeof("Accept-Encoding") - 1
