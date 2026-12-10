@@ -66,6 +66,9 @@ jobs:
 
       - name: Install dependencies
         run: |
+          # Some runners boot with an empty ubuntu.sources and no Ubuntu
+          # package can be installed; the script says which image and why.
+          bash compression/tools/apt_sources_guard.sh
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install -y \
             build-essential libzstd-dev libbrotli-dev libpcre2-dev \
@@ -163,6 +166,9 @@ jobs:
       - name: Shared-header seam (parent headers consumed, no local copies)
         run: sh compression/tools/test_shared_header_seam.sh
 
+      - name: apt sources guard (its decisions, no network)
+        run: bash compression/tools/test_apt_sources_guard.sh
+
   gzipless:
     name: Build without the gzip module (no compat)
     runs-on: ubuntu-latest
@@ -175,6 +181,7 @@ jobs:
 
       - name: Install dependencies
         run: |
+          bash compression/tools/apt_sources_guard.sh
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install -y \
             build-essential libzstd-dev libbrotli-dev libpcre2-dev \
@@ -251,6 +258,7 @@ jobs:
 
       - name: Install dependencies
         run: |
+          bash compression/tools/apt_sources_guard.sh
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install -y \
             build-essential libzstd-dev libbrotli-dev libpcre2-dev \
@@ -355,6 +363,7 @@ jobs:
 
       - name: Install dependencies (libbrotli-dev DELIBERATELY absent)
         run: |
+          bash compression/tools/apt_sources_guard.sh
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install -y \
             build-essential libzstd-dev libpcre2-dev zlib1g-dev wget curl
@@ -407,6 +416,7 @@ jobs:
 
       - name: Install dependencies
         run: |
+          bash compression/tools/apt_sources_guard.sh
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install -y \
             build-essential clang-tidy libzstd-dev libbrotli-dev \
@@ -487,6 +497,7 @@ jobs:
 
       - name: Install dependencies
         run: |
+          bash compression/tools/apt_sources_guard.sh
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install -y \
             build-essential libzstd-dev libbrotli-dev libpcre2-dev \
@@ -585,6 +596,7 @@ jobs:
 
       - name: Install dependencies
         run: |
+          bash compression/tools/apt_sources_guard.sh
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
           sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install -y \
             build-essential libzstd-dev libbrotli-dev libpcre2-dev \
