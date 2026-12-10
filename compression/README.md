@@ -123,6 +123,28 @@ because a proxy in front terminates TLS, this directive asserts —
 as an operator statement, never inferred from client-settable
 headers — that the hop the client spoke was secure.
 
+**Testing dictionaries with a browser needs a certificate it fully
+trusts.** A browser stores a response as a dictionary when it carries
+`Use-As-Dictionary`, and advertises it with `Available-Dictionary` on
+the next matching request; over a connection it accepted only through
+a certificate exception, it does neither reliably. Seen on a
+development box serving an expired certificate issued for other host
+names: Chrome sent no `Available-Dictionary` at all, Firefox kept
+sending the hash of a long-pruned build, and every response was the
+base coding while the configuration, the registered hashes and nginx
+were all correct. The same build behind a valid certificate negotiated
+at once. Chromium's documentation adds that Chrome may not use stored
+dictionaries under a certificate that chains to a user-installed root,
+a private development CA included, unless
+`chrome://flags/#enable-compression-dictionary-transport-require-known-root-cert`
+is disabled. So test the server by itself first: a request with
+`Accept-Encoding: zstd, br, dcz, dcb`, `Sec-Fetch-Site: same-origin`
+and `Available-Dictionary: :<base64 of the dictionary's SHA-256>:` (the
+hex in `compression_dict_file` through `xxd -r -p | base64`) must come
+back `Content-Encoding: dcz` or `dcb`. If it does, the problem is in
+the browser, and `chrome://net-internals/#sharedDictionary` lists what
+Chrome holds.
+
 **Unified static sidecar serving**: `compression_static
 off|on|always` and `compression_static_order` (tokens `zstd`/`br`/
 `gzip`; the list is the enable set AND the probe order; default
@@ -213,9 +235,14 @@ sidecar for a per-request compression in the base coding. The two
 modules never link to each other: the static module finds the variable
 by name at configuration load, and a cycle without the filter (a
 static-only load) stands aside on `Available-Dictionary` alone, as
-before. Opt-in per location — emit it beside `compression_dict_file`
-— and default off, so static-only deployments never serve identity to
-dict-capable clients.
+before. A sidecar kept this way goes out under the filter's own
+`Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site` line, as
+one line: with a dictionary the store holds, the same URI and
+`Accept-Encoding` get a dictionary coding instead, so a shared cache
+must not key that sidecar on `Accept-Encoding` alone. Opt-in per
+location — emit it beside `compression_dict_file` — and default off,
+so static-only deployments never serve identity to dict-capable
+clients.
 
 `$compression_dict_hit` is `1` when the location would elect a
 dictionary coding for the request, as far as the request can tell: the

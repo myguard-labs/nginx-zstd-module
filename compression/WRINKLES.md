@@ -818,6 +818,29 @@ in review before a push and both pinned:
   bypass does fire, with a held dictionary, stands aside and is served
   identity, as it was before the variable existed.
 
+A third thing the first cut dropped was the Vary. Before it, every
+request with Available-Dictionary and a dictionary coding went to the
+filter, and its response, hit or miss, carried the combined
+"Accept-Encoding, Available-Dictionary, Sec-Fetch-Site" line. A miss
+now keeps the sidecar, and the static module only ever emitted
+"Vary: Accept-Encoding" for one, so a shared cache could store that
+sidecar under Accept-Encoding alone and keep serving it to a client
+whose dictionary the store does hold: never an undecodable response,
+but the delta silently lost, the case the combined line exists to
+prevent. The static handler now remembers the miss and, when it serves
+a sidecar for that request, emits the same combined line
+(ngx_http_compression_vary_dict in the shared header, the value itself
+a macro both modules use). Still ONE line: an Accept-Encoding line the
+probe loop already pushed for an earlier, unaccepted sidecar is widened
+in place, and the r->gzip_vary delegation is withdrawn so the core
+header filter adds none of its own. "always" mode, which otherwise
+never varies, gets the line too for such a request. A request that
+carries no dictionary keeps the Accept-Encoding line it always had: a
+browser adds dcz/dcb to Accept-Encoding only when it holds a
+dictionary for the URL, so that field already separates it from the
+ones that do. The parent's standalone static module pushes its
+three-field key before it asks, which comes to the same responses.
+
 Not mirrored, deliberately: what only the response decides (types,
 lengths, status, no-transform), compression_bypass (above), and the
 election order — a base coding the client accepts ahead of the
@@ -830,7 +853,9 @@ Pinned: 02-dict-negotiation.t TEST 15c (a miss keeps the sidecar, the
 old tradeoff inverted), 15d (a held dictionary the Sec-Fetch-Site gate
 refuses), 15e (filter off in the location), 15f (always mode still
 stands aside for a hit), 15g/15h (the variable itself), 15i/15j (the
-two above); 03-static.t TEST 28 and 32 (filter unconfigured: the
+two above), 15c/15d/15k/15l (the kept sidecar's Vary: one combined
+line, with and without gzip_vary, after an earlier sidecar varied, and
+in always mode); 03-static.t TEST 28 and 32 (filter unconfigured: the
 sidecar). The filter-less
 cycle and both load orders run on the dynamic build in the testkit job
 (tools/test_dict_hit_dynamic.sh): the suites' static build cannot

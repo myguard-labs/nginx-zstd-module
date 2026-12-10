@@ -36,6 +36,11 @@ our $br_sidecar;
     binmode $bh; local $/; $br_sidecar = <$bh>; close $bh;
 }
 
+# a .zst sidecar the frame probe accepts, built by hand so the suite needs
+# no zstd CLI: magic, a frame header with a 1 KB window, one raw last
+# block holding "hi\n" (the shape the reduced-backend CI job serves)
+our $zst_sidecar = "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+
 our $hex     = sha256_hex($dict);
 our $raw     = sha256($dict);
 our $b64     = encode_base64($raw, "");
@@ -593,6 +598,13 @@ $::br_sidecar
 # asks $compression_dict_hit first and serves the sidecar. It used to
 # stand aside here and forfeit the sidecar, which production deploys
 # found to be the common case, not the rare one.
+#
+# The sidecar goes out under the same three-field Vary line the filter
+# sent for this request before: with a dictionary the store holds, the
+# same URI and Accept-Encoding get dcz, so a shared cache must not key
+# this response on Accept-Encoding alone. One line: "gzip_vary on" is
+# here to prove the core header filter adds no Accept-Encoding line of
+# its own beside it.
 --- user_files eval
 [ [ "f/app.js" => $::src_js ], [ "f/app.js.br" => $::br_sidecar ],
   [ "app.dict" => $::dict ] ]
@@ -617,6 +629,10 @@ qq{Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz\nAvailable-Dictionary: :$:
 Content-Encoding: br
 --- response_body eval
 $::br_sidecar
+--- raw_response_headers_like eval
+qr/Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site\r\n/
+--- raw_response_headers_unlike eval
+qr/Vary:.*Vary:/s
 --- no_error_log
 [error]
 
@@ -650,6 +666,8 @@ qq{Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz\nAvailable-Dictionary: :$:
 Content-Encoding: br
 --- response_body eval
 $::br_sidecar
+--- raw_response_headers_like eval
+qr/Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site\r\n/
 --- no_error_log
 [error]
 
@@ -855,6 +873,81 @@ Content-Encoding: br
 $::br_sidecar
 --- error_log
 a/app.js" failed (2: No such file or directory)
+
+
+
+=== TEST 15k: the kept sidecar's Vary is one line even after an earlier sidecar varied
+# Two sidecars, and a client that takes zstd but not br: the probe loop
+# finds the usable .br first and emits "Vary: Accept-Encoding" for it,
+# as for any usable sidecar, then serves the .zst. Kept on a dictionary
+# miss, that response needs the three-field line, and gets it by widening
+# the line already there, not as a second one. No gzip_vary here, so the
+# first line is the module's own; TEST 15c is the gzip_vary side.
+--- user_files eval
+[ [ "f/app.js" => $::src_js ], [ "f/app.js.br" => $::br_sidecar ],
+  [ "f/app.js.zst" => $::zst_sidecar ], [ "app.dict" => $::dict ] ]
+--- http_config
+    compression_dict_file html/app.dict;
+--- config
+    location /f/ {
+        compression on;
+        compression_static on;
+        compression_static_order br zstd;
+        compression_static_dict_bypass on;
+        compression_min_length 1;
+        compression_types text/javascript;
+        default_type text/javascript;
+        root html;
+    }
+--- request
+GET /f/app.js
+--- more_headers eval
+qq{Accept-Encoding: zstd, dcz\nAvailable-Dictionary: :$::bad_b64:}
+--- response_headers
+Content-Encoding: zstd
+--- response_body eval
+$::zst_sidecar
+--- raw_response_headers_like eval
+qr/Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site\r\n/
+--- raw_response_headers_unlike eval
+qr/Vary:.*Vary:/s
+--- no_error_log
+[error]
+
+
+
+=== TEST 15l: always mode varies too for a sidecar kept on a dictionary miss
+# "always" ignores Accept-Encoding to pick a sidecar and so never varies
+# (03-static.t). With the bypass on, a request carrying a dictionary and
+# a dictionary coding is the exception: Accept-Encoding and
+# Available-Dictionary were both read to get here.
+--- user_files eval
+[ [ "f/app.js" => $::src_js ], [ "f/app.js.br" => $::br_sidecar ],
+  [ "app.dict" => $::dict ] ]
+--- http_config
+    compression_dict_file html/app.dict;
+--- config
+    location /f/ {
+        compression on;
+        compression_static always;
+        compression_static_dict_bypass on;
+        compression_min_length 1;
+        compression_types text/javascript;
+        default_type text/javascript;
+        root html;
+    }
+--- request eval
+["GET /f/app.js", "GET /f/app.js"]
+--- more_headers eval
+[qq{Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz\nAvailable-Dictionary: :$::bad_b64:},
+ qq{Accept-Encoding: gzip, deflate, br, zstd}]
+--- response_headers eval
+["Content-Encoding: br\nVary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site",
+ "Content-Encoding: br\n! Vary"]
+--- response_body eval
+[$::br_sidecar, $::br_sidecar]
+--- no_error_log
+[error]
 
 
 

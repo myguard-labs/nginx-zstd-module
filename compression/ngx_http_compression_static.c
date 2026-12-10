@@ -1112,6 +1112,7 @@ ngx_http_compression_static_handler(ngx_http_request_t *r)
     ngx_buf_t                              *b;
     ngx_log_t                              *log;
     ngx_uint_t                              i, level, vary_emitted;
+    ngx_uint_t                              dict_miss;
     ngx_chain_t                             out;
     ngx_list_part_t                        *part;
     ngx_table_elt_t                        *h, *ae;
@@ -1180,7 +1181,14 @@ ngx_http_compression_static_handler(ngx_http_request_t *r)
      * advertisement on secure contexts CLIENT-side, so over genuine
      * cleartext no browser sends Available-Dictionary and the bypass
      * never fires.
+     *
+     * A request the filter turns down is remembered (dict_miss): if a
+     * sidecar is served for it below, that response was chosen with the
+     * client's dictionary in view and carries the three-field Vary line
+     * the filter would have sent (ngx_http_compression_vary_dict).
      */
+    dict_miss = 0;
+
     if (conf->dict_bypass && r == r->main) {
 
         part = &r->headers_in.headers.part;
@@ -1227,6 +1235,7 @@ ngx_http_compression_static_handler(ngx_http_request_t *r)
                 ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
                                "compression static: no dictionary coding "
                                "on offer here, serving the sidecar");
+                dict_miss = 1;
             }
         }
     }
@@ -1382,6 +1391,17 @@ ngx_http_compression_static_handler(ngx_http_request_t *r)
         }
 
         /* ── serve this sidecar ─────────────────────────────────── */
+
+        /*
+         * Kept after the filter turned the client's dictionary down:
+         * with one it holds, this URI answers with a dictionary coding
+         * instead, so the sidecar varies on Available-Dictionary and
+         * Sec-Fetch-Site as well. "always" included: it ignored
+         * Accept-Encoding to pick the sidecar, but not to get here.
+         */
+        if (dict_miss && ngx_http_compression_vary_dict(r) != NGX_OK) {
+            return NGX_HTTP_INTERNAL_SERVER_ERROR;
+        }
 
         r->root_tested = !r->error_page;
 

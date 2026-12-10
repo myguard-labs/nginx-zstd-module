@@ -478,6 +478,88 @@ ngx_http_compression_vary(ngx_http_request_t *r)
 }
 
 
+/*
+ * The Vary of a response chosen with the client's dictionary in view: ONE
+ * line naming the three request fields that select it. The filter module
+ * pushes it in a location with dictionaries
+ * (ngx_http_compression_emit_vary), and the static module for a sidecar
+ * it kept after asking the filter about the client's dictionary
+ * (ngx_http_compression_vary_dict() below). Spelled once, so the two
+ * modules cannot drift on it.
+ */
+#define NGX_HTTP_COMPRESSION_DICT_VARY                                       \
+    "Accept-Encoding, Available-Dictionary, Sec-Fetch-Site"
+
+
+/*
+ * Make NGX_HTTP_COMPRESSION_DICT_VARY the response's Vary line.
+ *
+ * For the static module's dictionary bypass, when the filter turned the
+ * client's dictionary down and the sidecar is served after all. Which of
+ * the two that URI answers with depends on Available-Dictionary and
+ * Sec-Fetch-Site, so the sidecar must say so: under Accept-Encoding
+ * alone, a shared cache would keep serving it to a client whose
+ * dictionary the filter does hold.
+ *
+ * One line, as the filter module emits it. A line with the value
+ * "Accept-Encoding" alone, which ngx_http_compression_vary() above pushed
+ * for a sidecar earlier in the probe loop, is widened in place, and the
+ * r->gzip_vary delegation is withdrawn so the core header filter adds no
+ * Accept-Encoding line beside this one.
+ */
+static ngx_inline ngx_int_t
+ngx_http_compression_vary_dict(ngx_http_request_t *r)
+{
+    ngx_uint_t        i;
+    ngx_table_elt_t  *v, *h;
+    ngx_list_part_t  *part;
+
+#if (NGX_HTTP_GZIP)
+    r->gzip_vary = 0;
+#endif
+
+    for (part = &r->headers_out.headers.part, h = part->elts, i = 0;
+         /* void */;
+         i++)
+    {
+        if (i >= part->nelts) {
+            if (part->next == NULL) {
+                break;
+            }
+            part = part->next;
+            h = part->elts;
+            i = 0;
+        }
+
+        if (h[i].hash == 0
+            || h[i].key.len != sizeof("Vary") - 1
+            || ngx_strncasecmp(h[i].key.data, (u_char *) "Vary",
+                               sizeof("Vary") - 1) != 0)
+        {
+            continue;
+        }
+
+        if (h[i].value.len == sizeof("Accept-Encoding") - 1
+            && ngx_strncasecmp(h[i].value.data, (u_char *) "Accept-Encoding",
+                               sizeof("Accept-Encoding") - 1) == 0)
+        {
+            ngx_str_set(&h[i].value, NGX_HTTP_COMPRESSION_DICT_VARY);
+            return NGX_OK;
+        }
+    }
+
+    v = ngx_list_push(&r->headers_out.headers);
+    if (v == NULL) {
+        return NGX_ERROR;
+    }
+    v->hash = 1;
+    v->next = NULL;
+    ngx_str_set(&v->key, "Vary");
+    ngx_str_set(&v->value, NGX_HTTP_COMPRESSION_DICT_VARY);
+    return NGX_OK;
+}
+
+
 /* the request's FIRST Accept-Encoding header: parsed field with the
  * gzip module, list walk without. Presence/Vary decisions only — the
  * negotiation itself reads the WHOLE field via

@@ -2177,8 +2177,7 @@ ngx_http_compression_emit_vary(ngx_http_request_t *r,
         v->hash = 1;
         v->next = NULL;
         ngx_str_set(&v->key, "Vary");
-        ngx_str_set(&v->value,
-                    "Accept-Encoding, Available-Dictionary, Sec-Fetch-Site");
+        ngx_str_set(&v->value, NGX_HTTP_COMPRESSION_DICT_VARY);
 
         return NGX_OK;
     }
