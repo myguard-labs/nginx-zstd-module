@@ -952,6 +952,9 @@ static ngx_str_t  ngx_http_zstd_ratio = ngx_string("zstd_ratio");
  */
 static ngx_str_t  ngx_http_zstd_dcz_dicts_hashed_name =
     ngx_string("zstd_dcz_dicts_hashed");
+/* read by zstd_static_dict_bypass; see the handler */
+static ngx_str_t  ngx_http_zstd_dcz_dict_hit_name =
+    ngx_string(NGX_HTTP_ZSTD_DCZ_DICT_HIT_VAR);
 static ngx_str_t  ngx_http_zstd_bytes_in = ngx_string("zstd_bytes_in");
 static ngx_str_t  ngx_http_zstd_bytes_out = ngx_string("zstd_bytes_out");
 
@@ -1024,6 +1027,8 @@ static char *ngx_http_zstd_merge_loc_conf(ngx_conf_t *cf, void *parent,
 static ngx_int_t ngx_http_zstd_add_variables(ngx_conf_t *cf);
 static ngx_int_t ngx_http_zstd_init_module(ngx_cycle_t *cycle);
 static ngx_int_t ngx_http_zstd_dcz_dicts_hashed_variable(
+    ngx_http_request_t *r, ngx_http_variable_value_t *vv, uintptr_t data);
+static ngx_int_t ngx_http_zstd_dcz_dict_hit_variable(
     ngx_http_request_t *r, ngx_http_variable_value_t *vv, uintptr_t data);
 static ngx_int_t ngx_http_zstd_ratio_variable(ngx_http_request_t *r,
     ngx_http_variable_value_t *vv, uintptr_t data);
@@ -5881,6 +5886,70 @@ ngx_http_zstd_add_variables(ngx_conf_t *cf)
     }
 
     v->get_handler = ngx_http_zstd_dcz_dicts_hashed_variable;
+
+    v = ngx_http_add_variable(cf, &ngx_http_zstd_dcz_dict_hit_name, 0);
+    if (v == NULL) {
+        return NGX_ERROR;
+    }
+
+    v->get_handler = ngx_http_zstd_dcz_dict_hit_variable;
+
+    return NGX_OK;
+}
+
+
+/*
+ * $zstd_dcz_dict_hit — "1" when this location's filter would answer the
+ * request with dcz as far as the REQUEST can tell, empty otherwise: zstd
+ * is on here and ngx_http_zstd_dcz_negotiate() returns a dictionary, with
+ * every gate that function applies (main request, secure context, an
+ * explicit dcz in Accept-Encoding, exactly one well-formed
+ * Available-Dictionary, Sec-Fetch-Site, the store lookup).
+ *
+ * Its reader is zstd_static_dict_bypass. The static handler runs first
+ * and cannot see this module's store, so it used to stand aside for any
+ * request carrying Available-Dictionary and dcz; one whose dictionary
+ * this store does not hold then lost its .zst sidecar and was compressed
+ * per request. The static module asks here first and keeps the sidecar
+ * on a miss. The lookup costs one base64 decode and one store search on
+ * the client's own digest; nothing hashes the requested file.
+ *
+ * What only the response decides is left to the header filter: status,
+ * an existing Content-Encoding, the length limits, header-only,
+ * zstd_types, no-transform. zstd_bypass is left there as well, and must
+ * be. This handler runs in the content phase, before the response
+ * headers exist, and nginx caches a variable for the request on its
+ * first read: a predicate over $sent_http_content_type evaluated here
+ * would be cached empty, and the header filter would then never see it
+ * fire. So nothing here reads a variable (ci/t/03-dcz.t pins that).
+ *
+ * no_cacheable on every call: the value answers for the location reading
+ * it, and an internal redirect can change that location. The static
+ * module reads it with ngx_http_get_flushed_variable() for the same
+ * reason.
+ */
+static ngx_int_t
+ngx_http_zstd_dcz_dict_hit_variable(ngx_http_request_t *r,
+    ngx_http_variable_value_t *vv, uintptr_t data)
+{
+    ngx_http_zstd_loc_conf_t  *zlcf;
+
+    (void) data;
+
+    zlcf = ngx_http_get_module_loc_conf(r, ngx_http_zstd_filter_module);
+
+    vv->valid = 1;
+    vv->no_cacheable = 1;
+    vv->not_found = 0;
+
+    if (zlcf->enable && ngx_http_zstd_dcz_negotiate(r, zlcf) != NULL) {
+        vv->len = 1;
+        vv->data = (u_char *) "1";
+
+    } else {
+        vv->len = 0;
+        vv->data = (u_char *) "";
+    }
 
     return NGX_OK;
 }

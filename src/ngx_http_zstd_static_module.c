@@ -330,6 +330,14 @@ typedef struct {
      */
     ngx_flag_t  dict_bypass_enabled;
 
+    /*
+     * The filter module's $zstd_dcz_dict_hit, by index, or NGX_ERROR when
+     * nothing in this cycle defines it (the filter module is not loaded,
+     * or no location turns the bypass on). Set once by
+     * ngx_http_zstd_static_init(); read by ngx_http_zstd_static_dict_hit().
+     */
+    ngx_int_t   dict_hit_index;
+
 #if (NGX_HTTP_ZSTD_STATIC_HAVE_PROBE)
     /*
      * The directio frame probe's scratch buffer and its bookkeeping
@@ -1592,6 +1600,44 @@ ngx_http_zstd_static_send(ngx_http_request_t *r, ngx_open_file_info_t *of,
 
 
 /*
+ * Whether the filter module would answer this request with dcz, by its
+ * $zstd_dcz_dict_hit ("1" or empty). ngx_http_zstd_static_should_bypass()
+ * above only reads the request headers; this is the part it leaves to
+ * "filter-owned policy": the dictionary store, the secure-context
+ * acknowledgement and the Sec-Fetch-Site gate, none of which this module
+ * can read.
+ *
+ * A cycle without the variable (no filter module) has nothing to ask and
+ * answers yes, which is standing aside on the request headers alone, the
+ * behaviour before the variable existed; ngx_http_zstd_static_init()
+ * warns about that configuration. A failed read answers no and keeps the
+ * sidecar.
+ *
+ * Read with ngx_http_get_flushed_variable(): the value answers for the
+ * location reading it, and ngx_http_get_indexed_variable() returns a
+ * value cached earlier in the request even for a no_cacheable variable,
+ * so after an internal redirect it would repeat the answer of the
+ * location the request came from.
+ */
+static ngx_uint_t
+ngx_http_zstd_static_dict_hit(ngx_http_request_t *r)
+{
+    ngx_http_variable_value_t         *vv;
+    ngx_http_zstd_static_main_conf_t  *zsmcf;
+
+    zsmcf = ngx_http_get_module_main_conf(r, ngx_http_zstd_static_module);
+
+    if (zsmcf->dict_hit_index == NGX_ERROR) {
+        return 1;
+    }
+
+    vv = ngx_http_get_flushed_variable(r, (ngx_uint_t) zsmcf->dict_hit_index);
+
+    return vv != NULL && !vv->not_found && vv->len == 1 && vv->data[0] == '1';
+}
+
+
+/*
  * Decide whether this request is a candidate for a precompressed .zst
  * at all, before any filesystem work: method, URI shape, the
  * zstd_static setting, and the RFC 9842 dcz stand-aside. Split out of
@@ -1644,15 +1690,35 @@ ngx_http_zstd_static_negotiate(ngx_http_request_t *r,
          * ngx_http_zstd_common.h for what it preserves from the two
          * original calls (duplicate-safety, push shapes, the RFC 9842
          * SS8.3 / shared-cache poisoning reasoning).
+         *
+         * Pushed before the filter is asked, so it is on the response
+         * either way. A request the filter turns down below keeps its
+         * sidecar, and which of the two a request gets now depends on
+         * its Available-Dictionary and Sec-Fetch-Site: a shared cache
+         * that stored the sidecar under Accept-Encoding alone would keep
+         * serving it to a client whose dictionary the filter does hold.
          */
         if (ngx_http_zstd_vary_ae_dcz(r, 1) != NGX_OK) {
             return NGX_HTTP_INTERNAL_SERVER_ERROR;
         }
 
+        /*
+         * Stand aside only for a dcz response the filter would actually
+         * produce. One whose dictionary the store does not hold, whose
+         * gates refuse it, or in a location with zstd off, would get
+         * per-request zstd or identity in place of a sidecar that is
+         * already on disk.
+         */
+        if (ngx_http_zstd_static_dict_hit(r)) {
+            ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                           "zstd static: standing aside for dcz dictionary "
+                           "negotiation");
+            return NGX_DECLINED;
+        }
+
         ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
-                       "zstd static: standing aside for dcz dictionary "
-                       "negotiation");
-        return NGX_DECLINED;
+                       "zstd static: no dcz response on offer here, "
+                       "keeping the sidecar");
     }
 
     if (zscf->enable == NGX_HTTP_ZSTD_STATIC_ON) {
@@ -1932,6 +1998,8 @@ ngx_http_zstd_static_create_main_conf(ngx_conf_t *cf)
     zsmcf->dio_scratch_pool = cf->pool;
 #endif
 
+    zsmcf->dict_hit_index = NGX_ERROR;
+
     return zsmcf;
 }
 
@@ -2129,6 +2197,44 @@ ngx_http_zstd_static_init(ngx_conf_t *cf)
     }
 
     cmcf = ngx_http_conf_get_module_main_conf(cf, ngx_http_core_module);
+
+    /*
+     * The filter module's $zstd_dcz_dict_hit, which the bypass asks
+     * before it stands aside (ngx_http_zstd_static_dict_hit()). Found BY
+     * NAME among the variables defined so far, because the two modules
+     * never link to each other: every module's preconfiguration, where
+     * the filter module adds it, has run by now whatever the load order,
+     * and ngx_http_variables_init_vars(), which frees variables_keys,
+     * runs after every postconfiguration. Taking an index for a name
+     * nothing defines would fail the load as an "unknown variable", so
+     * the index is taken only when the name is there; a cycle without
+     * the filter module keeps NGX_ERROR and the bypass stands aside on
+     * the request headers alone, as it did before the variable existed.
+     */
+    if (zsmcf->dict_bypass_enabled && cmcf->variables_keys != NULL) {
+        ngx_uint_t        n;
+        ngx_hash_key_t   *key;
+
+        static ngx_str_t  dict_hit =
+            ngx_string(NGX_HTTP_ZSTD_DCZ_DICT_HIT_VAR);
+
+        key = cmcf->variables_keys->keys.elts;
+
+        for (n = 0; n < cmcf->variables_keys->keys.nelts; n++) {
+            if (key[n].key.len == dict_hit.len
+                && ngx_strncmp(key[n].key.data, dict_hit.data, dict_hit.len)
+                   == 0)
+            {
+                zsmcf->dict_hit_index = ngx_http_get_variable_index(cf,
+                                                                    &dict_hit);
+                if (zsmcf->dict_hit_index == NGX_ERROR) {
+                    return NGX_ERROR;
+                }
+
+                break;
+            }
+        }
+    }
 
     h = ngx_array_push(&cmcf->phases[NGX_HTTP_CONTENT_PHASE].handlers);
     if (h == NULL) {
