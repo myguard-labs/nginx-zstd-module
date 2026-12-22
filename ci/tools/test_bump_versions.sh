@@ -398,6 +398,28 @@ else
     bad "both: script exited non-zero unexpectedly: $(cat "$SANDBOX/out.log")"
 fi
 
+say "== case: file modes survive a bump (every tracked file is rewritten) =="
+make_sandbox SANDBOX
+chmod 755 "$SANDBOX/ci/tools/ci-build.sh"
+modes_before="$(cd "$SANDBOX" && stat -c '%a %n' "${TRACKED_FIXTURES[@]}")"
+snapshot_tracked
+bindir="$(NEW_STABLE=1.30.5 NEW_MAINLINE=1.31.5 NEW_ARCH=1.30.6 stub_bin "$SANDBOX")"
+rc=0
+(
+    cd "$SANDBOX"
+    PATH="$bindir:$PATH" bash ci/tools/bump-versions.sh >"$SANDBOX/out.log" 2>&1
+) || rc=$?
+modes_after="$(cd "$SANDBOX" && stat -c '%a %n' "${TRACKED_FIXTURES[@]}")"
+if [ "$rc" -ne 0 ]; then
+    bad "modes: script exited non-zero unexpectedly: $(cat "$SANDBOX/out.log")"
+elif [ "$(changed_tracked)" != "$(printf ' %s' "${TRACKED_FIXTURES[@]}")" ]; then
+    bad "modes: not every tracked file was rewritten, the check proves less than it says:$(changed_tracked)"
+elif [ "$modes_after" != "$modes_before" ]; then
+    bad "modes: a bump changed file modes: $(diff <(echo "$modes_before") <(echo "$modes_after") || true)"
+else
+    ok "modes: every rewritten file kept its mode, ci-build.sh stays executable"
+fi
+
 say "== case: no-change =="
 if run_case no-change; then
     if grep -q 'CHANGED=0' "$SANDBOX/out.log"; then
