@@ -752,6 +752,9 @@ for f in "${TRACKED[@]}"; do
     INSTALL_COUNT=$((INSTALL_COUNT + 1))
     INSTALL_TEMP="$(mktemp "$(dirname "$f")/.bump-install.XXXXXX")"
     cp -p "$UPDATES/$f" "$INSTALL_TEMP"
+    # The mutators write through mktemp files, which are 0600: take the mode
+    # from the file being replaced, or ci-build.sh loses its executable bit.
+    chmod --reference="$f" "$INSTALL_TEMP"
     if [ "${BUMP_VERSIONS_TEST_FAIL_INSTALL_AT:-}" = "$INSTALL_COUNT" ]; then
         echo "FATAL: injected install failure at changed file $INSTALL_COUNT" >&2
         false
