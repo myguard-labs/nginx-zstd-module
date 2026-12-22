@@ -166,7 +166,7 @@ if $CC "${OWN_CFLAGS[@]}" -DNGX_ZSTD_GZIPLESS_SHIM -I"$CONTROL_DIR/fuzz" \
     echo "FAIL: a version-only guard compiled against the gzip-less shim; the shim still declares accept_encoding" >&2
     exit 1
 fi
-if ! grep -q 'accept_encoding' "$CONTROL_DIR/version_only.err"; then
+if ! grep -q 'no member named .*accept_encoding' "$CONTROL_DIR/version_only.err"; then
     echo "FAIL: the version-only control failed for a reason other than the missing field:" >&2
     head -5 "$CONTROL_DIR/version_only.err" >&2
     exit 1
