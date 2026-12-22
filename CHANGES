@@ -2,6 +2,21 @@ Changes with http-zstd
 
 Unreleased
 
+    *) Feature: zstd_static_dict_bypass now stands aside only for a request
+       the filter module would answer with dcz. It used to stand aside for
+       any request carrying Available-Dictionary and an explicit dcz, so
+       one whose dictionary the store does not hold (a release, locale or
+       file that was never registered, or one since pruned), whose
+       Sec-Fetch-Site or secure-context gate refuses it, or in a location
+       with zstd off, lost its .zst sidecar to per-request zstd or
+       identity. The filter module defines $zstd_dcz_dict_hit ("1" or
+       empty) and the static module, which never links to it, finds the
+       variable by name at configuration load and asks it first. The
+       complete Vary key is emitted either way. Without the filter module
+       loaded the handler stands aside as before, under the existing
+       warning. $zstd_dcz_dict_hit is also usable in log_format for the
+       dictionary hit rate.
+
     *) Performance: a request now gives its compression context back as
        soon as its zstd frame is complete (or the body filter fails), not
        when the request ends. A worker CCtx ring slot is returned, and an
