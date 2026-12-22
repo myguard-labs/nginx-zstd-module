@@ -1673,9 +1673,10 @@ ngx_http_zstd_static_negotiate(ngx_http_request_t *r,
 
     /*
      * The static content handler runs before the response filter can
-     * negotiate RFC 9842 dcz.  With this opt-in, stand aside when the
-     * client both presents a dictionary and explicitly accepts dcz, so
-     * the ordinary content handler and zstd filter get that opportunity.
+     * negotiate RFC 9842 dcz.  With this opt-in, consider standing aside
+     * when the client both presents a dictionary and explicitly accepts
+     * dcz, so the ordinary content handler and zstd filter get that
+     * opportunity; ngx_http_zstd_static_dict_hit() below decides.
      * This deliberately precedes every static Vary/probe side effect,
      * applies to "always" as well as "on", and stays limited to main
      * requests because the dcz filter rejects subrequests.

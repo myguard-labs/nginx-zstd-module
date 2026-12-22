@@ -1319,11 +1319,10 @@ gates, so it asks: the filter module defines
 aside only when that is `1`. A request whose dictionary the store does not
 hold, whose secure-context or `Sec-Fetch-Site` gate refuses it, or that lands
 in a location with `zstd off`, stays with the static handler and gets the
-sidecar if the usual `zstd_static` checks pass. Before that check the
-handler asked nothing, and every such request lost the sidecar to per-request
-zstd or identity. A browser advertises whatever dictionary a
-`Use-As-Dictionary` response once told it to keep, so a store that registers
-only some releases, locales or files sees these requests routinely.
+sidecar if the usual `zstd_static` checks pass. A browser advertises whatever
+dictionary a `Use-As-Dictionary` response once told it to keep, so a store
+that registers only some releases, locales or files sees these requests
+routinely.
 
 Either way the handler first emits the complete
 `Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site` cache key, since
