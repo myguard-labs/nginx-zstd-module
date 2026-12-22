@@ -1509,10 +1509,13 @@ Content-Encoding: zstd
 
 
 
-=== TEST 51: dictionary bypass also applies to zstd_static always
-# The bypass is a preference for the filter path, so it must precede the
-# always-mode shortcut. With no filter configured here, core serves identity;
-# the complete Vary key keeps that fallback separate from the sidecar.
+=== TEST 51: dictionary bypass reaches zstd_static always, and keeps the sidecar with nothing to negotiate
+# The bypass precedes the always-mode shortcut: the complete Vary key is on
+# the response, which always mode alone never emits. The filter is not
+# configured in this location, so its $zstd_dcz_dict_hit is empty and the
+# handler keeps the sidecar; standing aside here used to serve identity.
+# ci/t/03-dcz.t has the other half, always mode standing aside for a
+# dictionary the filter holds.
 --- config
     location /test {
         zstd_static always;
@@ -1525,9 +1528,9 @@ GET /test
 Accept-Encoding: zstd, dcz
 Available-Dictionary: :AA==:
 --- response_headers
-Content-Length: 59738
-ETag: "5be17d33-e95a"
-! Content-Encoding
+Content-Length: 3717
+ETag: "5be17d33-e85"
+Content-Encoding: zstd
 Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site
 --- no_error_log
 [error]
@@ -1535,6 +1538,9 @@ Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site
 
 
 === TEST 52: dictionary bypass inherits into a location
+# The complete Vary key is the witness that the inherited bypass ran: TEST 53,
+# with the bypass off in the location, carries Accept-Encoding alone. The
+# sidecar is kept because nothing here can negotiate dcz (see TEST 51).
 --- config
     zstd_static on;
     zstd_static_dict_bypass on;
@@ -1548,9 +1554,9 @@ GET /test
 Accept-Encoding: zstd, dcz
 Available-Dictionary: :AA==:
 --- response_headers
-Content-Length: 59738
-ETag: "5be17d33-e95a"
-! Content-Encoding
+Content-Length: 3717
+ETag: "5be17d33-e85"
+Content-Encoding: zstd
 Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site
 --- no_error_log
 [error]
@@ -1575,14 +1581,16 @@ Available-Dictionary: :AA==:
 Content-Length: 3717
 ETag: "5be17d33-e85"
 Content-Encoding: zstd
+Vary: Accept-Encoding
 --- no_error_log
 [error]
 
 
 
 === TEST 54: HEAD dictionary bypass keeps the cache partition
-# The response filter deliberately does not encode header-only responses, so
-# the static handler must emit the complete Vary key before declining.
+# The static handler emits the complete Vary key itself, before it asks the
+# filter, so a HEAD carries the same key as its GET whichever way the answer
+# goes. Here nothing can negotiate dcz and the sidecar's headers go out.
 --- config
     location /test {
         zstd_static on;
@@ -1595,9 +1603,9 @@ HEAD /test
 Accept-Encoding: zstd, dcz
 Available-Dictionary: :AA==:
 --- response_headers
-Content-Length: 59738
-ETag: "5be17d33-e95a"
-! Content-Encoding
+Content-Length: 3717
+ETag: "5be17d33-e85"
+Content-Encoding: zstd
 Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site
 --- no_error_log
 [error]

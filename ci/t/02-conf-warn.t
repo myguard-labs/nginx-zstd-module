@@ -805,6 +805,35 @@ GET /ok
 
 
 
+=== TEST 24b: filterless dict bypass still stands aside on the request headers alone
+# With the filter module loaded, the bypass asks its $zstd_dcz_dict_hit and
+# keeps the sidecar unless dcz is on offer (03-dcz.t TEST 46b-46e). Here
+# nothing defines the variable. The load must not fail on it as an unknown
+# variable, and with nothing to ask the handler does what it always did:
+# stand aside for Available-Dictionary plus an explicit dcz, which is the
+# identity response the warning above describes, with the complete Vary key.
+--- skip_eval: 5: !$::static_so
+--- config eval
+"    location /test {
+        zstd_static on;
+        zstd_static_dict_bypass on;
+        root $::suite_dir;
+    }"
+--- request
+GET /test
+--- more_headers
+Accept-Encoding: zstd, dcz
+Available-Dictionary: :AA==:
+--- response_headers
+Content-Length: 59738
+! Content-Encoding
+Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site
+--- error_code: 200
+--- no_error_log
+[emerg]
+
+
+
 === TEST 25: with the filter module loaded, the bypass warning is silent
 # Control for TEST 24 in both build shapes: dynamic builds load both
 # .so files here (the default preprocessor path), static-linked builds

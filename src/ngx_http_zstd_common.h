@@ -20,6 +20,16 @@
 
 
 /*
+ * $zstd_dcz_dict_hit, the filter module's answer to "would this request
+ * get dcz here?". The filter module defines the variable and the static
+ * module finds it BY NAME at configuration load, because the two never
+ * link to each other; the name is spelled once, here, so they cannot
+ * drift apart on it.
+ */
+#define NGX_HTTP_ZSTD_DCZ_DICT_HIT_VAR  "zstd_dcz_dict_hit"
+
+
+/*
  * zstd acceptance predicate over one Accept-Encoding value — the
  * original entry point, now a thin wrapper. Semantics are unchanged:
  * NGX_OK iff the effective weight for "zstd" (explicit token, else "*"
