@@ -28,7 +28,8 @@ if test -n "$ngx_module_link"; then
                      $ngx_addon_dir/../src/ngx_http_zstd_dict_file.h \
                      $ngx_addon_dir/../src/ngx_http_zstd_version.h \
                      $ngx_addon_dir/../src/ngx_http_zstd_cache_control.h \
-                     $ngx_addon_dir/../src/ngx_http_zstd_ratio.h"
+                     $ngx_addon_dir/../src/ngx_http_zstd_ratio.h \
+                     $ngx_addon_dir/../src/ngx_http_zstd_accept_encoding.h"
     ngx_module_srcs="$ngx_addon_dir/ngx_http_compression_module.c \
                      $ngx_addon_dir/ngx_http_compression_dict.c \
                      $ngx_addon_dir/ngx_http_compression_zstd.c \
@@ -82,6 +83,7 @@ if test -n "$ngx_module_link"; then
     ngx_module_incs=
     ngx_module_deps="$ngx_addon_dir/ngx_http_compression.h \
                      $ngx_addon_dir/ngx_http_compression_ae.h \
+                     $ngx_addon_dir/../src/ngx_http_zstd_accept_encoding.h \
                      $ngx_addon_dir/../src/ngx_http_zstd_frame_probe.h"
     ngx_module_srcs="$ngx_addon_dir/ngx_http_compression_static.c"
     ngx_module_libs=

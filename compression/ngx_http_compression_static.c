@@ -1234,10 +1234,12 @@ ngx_http_compression_static_handler(ngx_http_request_t *r)
             ae = ngx_http_compression_ae_header(r);
 
             if (ae != NULL
-                && (ngx_http_compression_request_coding_weight(r,
-                        &ngx_http_compression_static_dcz, 0) > 0
-                    || ngx_http_compression_request_coding_weight(r,
-                        &ngx_http_compression_static_dcb, 0) > 0))
+                && (ngx_http_zstd_request_coding_weight(r,
+                        (const char *) ngx_http_compression_static_dcz.data,
+                        ngx_http_compression_static_dcz.len, 0) > 0
+                    || ngx_http_zstd_request_coding_weight(r,
+                        (const char *) ngx_http_compression_static_dcb.data,
+                        ngx_http_compression_static_dcb.len, 0) > 0))
             {
                 if (ngx_http_compression_static_dict_hit(r)) {
                     /*
@@ -1412,8 +1414,8 @@ ngx_http_compression_static_handler(ngx_http_request_t *r)
             /* base codings accept the "*" wildcard, same as the
              * filter election; a usable-but-unaccepted sidecar keeps
              * probing — the next coding may be both */
-            w = ngx_http_compression_request_coding_weight(r,
-                                                           &c->coding, 1);
+            w = ngx_http_zstd_request_coding_weight(r,
+                    (const char *) c->coding.data, c->coding.len, 1);
             if (w <= 0) {
                 continue;
             }

@@ -2,9 +2,10 @@ use Test::Nginx::Socket;
 
 # The Accept-Encoding parser's adversarial matrix, ported from the
 # parent's suite (its blocks 46, 55-57, 61-64, 78-89) during the
-# test-bank audit. Our ngx_http_compression_ae.h is a COPY of the
-# parent's parser lineage: the parent's fuzzing covered the parent's
-# bytes, so this copy earns its own pins. Every block is the same
+# test-bank audit. The module negotiates through the parent's parser
+# header (../src/ngx_http_zstd_accept_encoding.h), which the parent
+# fuzzes and unit-tests; these blocks pin the verdicts end to end,
+# through this module's election. Every block is the same
 # skeleton with one hostile header; the verdict (elects vs identity)
 # is the RFC 9110 reading the parent settled.
 

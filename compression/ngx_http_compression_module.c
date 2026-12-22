@@ -798,8 +798,9 @@ ngx_http_compression_dict_hit_variable(ngx_http_request_t *r,
         if (t[i].backend != NULL
             && t[i].backend->dict_coding.len != 0
             && t[i].backend->wire_prologue != NULL
-            && ngx_http_compression_request_coding_weight(
-                   r, &t[i].backend->dict_coding, 0) > 0)
+            && ngx_http_zstd_request_coding_weight(
+                   r, (const char *) t[i].backend->dict_coding.data,
+                   t[i].backend->dict_coding.len, 0) > 0)
         {
             vv->len = 1;
             vv->data = (u_char *) "1";
@@ -2436,8 +2437,9 @@ ngx_http_compression_header_filter(ngx_http_request_t *r)
 #if (NGX_HTTP_GZIP)
             gzip_listed = 1;
 
-            w = ngx_http_compression_request_coding_weight(
-                    r, &ngx_http_compression_gzip_token, 1);
+            w = ngx_http_zstd_request_coding_weight(
+                    r, (const char *) ngx_http_compression_gzip_token.data,
+                    ngx_http_compression_gzip_token.len, 1);
             if (w > 0) {
                 /*
                  * DEFER: gzip won the election, and gzip is never
@@ -2489,8 +2491,9 @@ ngx_http_compression_header_filter(ngx_http_request_t *r)
             && t[i].backend->dict_coding.len != 0
             && t[i].backend->wire_prologue != NULL)
         {
-            w = ngx_http_compression_request_coding_weight(
-                    r, &t[i].backend->dict_coding, 0);
+            w = ngx_http_zstd_request_coding_weight(
+                    r, (const char *) t[i].backend->dict_coding.data,
+                    t[i].backend->dict_coding.len, 0);
             if (w > 0) {
                 elected = t[i].backend;
                 elected_dict = dict;
@@ -2498,8 +2501,9 @@ ngx_http_compression_header_filter(ngx_http_request_t *r)
             }
         }
 
-        w = ngx_http_compression_request_coding_weight(
-                r, &t[i].backend->coding, 1);
+        w = ngx_http_zstd_request_coding_weight(
+                r, (const char *) t[i].backend->coding.data,
+                t[i].backend->coding.len, 1);
         if (w > 0) {
             elected = t[i].backend;
             break;
