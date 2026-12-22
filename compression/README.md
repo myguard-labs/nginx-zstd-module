@@ -225,13 +225,15 @@ the delta. With the bypass on, the static handler stands aside for
 requests that both carry `Available-Dictionary` and explicitly accept
 a dictionary coding (both modes, `always` included), when the filter
 would actually send one: it asks `$compression_dict_hit` first, and
-serves the sidecar when the filter doesn't hold the client's
+keeps the request when the filter doesn't hold the client's
 dictionary, its gates refuse it (secure context, `Sec-Fetch-Site`), or
-it is off in that location. A browser holds whatever a
+it is off in that location. A kept request gets the sidecar if the
+usual `compression_static` checks pass: under `on` the client still
+has to accept the sidecar's own coding, so one that accepts only the
+dictionary coding gets none. A browser holds whatever a
 `Use-As-Dictionary` header once told it to, so misses are common in
 practice (nothing registered yet, a locale or an old release left out
-of the registered set), and standing aside for one used to cost the
-sidecar for a per-request compression in the base coding. The two
+of the registered set). The two
 modules never link to each other: the static module finds the variable
 by name at configuration load, and a cycle without the filter (a
 static-only load) stands aside on `Available-Dictionary` alone, as
@@ -242,8 +244,8 @@ the store holds, the same URI and `Accept-Encoding` get a dictionary
 coding instead, so a shared cache must not key that sidecar on
 `Accept-Encoding` alone. And the handler emits it before it stands
 aside, so it is also on the response when the filter then declines it
-(a type or a length it does not compress) or is not loaded at all;
-that identity body used to go out with no `Vary`. Opt-in per
+(a type or a length it does not compress) or is not loaded at all.
+Opt-in per
 location — emit it beside `compression_dict_file` — and default off,
 so static-only deployments never serve identity to dict-capable
 clients.

@@ -863,6 +863,33 @@ $::br
 
 
 
+=== TEST 28a: a request kept on a miss still passes the static checks
+# under "on" the client has to accept the sidecar's own coding: one
+# that accepts only the dictionary coding gets no sidecar, and the
+# usable sidecar still earns the Vary (TEST 39's rule).
+--- user_files eval
+[ [ "st/hello.js" => $::src ], [ "st/hello.js.br" => $::br ] ]
+--- config
+    location /st/ {
+        compression_static on;
+        compression_static_dict_bypass on;
+        gzip_vary on;
+        root html;
+    }
+--- request
+GET /st/hello.js
+--- more_headers
+Accept-Encoding: dcz
+Available-Dictionary: :AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:
+--- raw_response_headers_like: Vary: Accept-Encoding
+--- raw_response_headers_unlike: Content-Encoding
+--- response_body eval
+$::src
+--- no_error_log
+[error]
+
+
+
 === TEST 29: default off — the sidecar wins despite AD (unchanged behavior)
 --- user_files eval
 [ [ "st/hello.js" => $::src ], [ "st/hello.js.br" => $::br ] ]
