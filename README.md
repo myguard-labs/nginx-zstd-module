@@ -1318,7 +1318,8 @@ gates, so it asks: the filter module defines
 [`$zstd_dcz_dict_hit`](#zstd_dcz_dict_hit), and the static handler stands
 aside only when that is `1`. A request whose dictionary the store does not
 hold, whose secure-context or `Sec-Fetch-Site` gate refuses it, or that lands
-in a location with `zstd off`, keeps its sidecar. Before that check the
+in a location with `zstd off`, stays with the static handler and gets the
+sidecar if the usual `zstd_static` checks pass. Before that check the
 handler asked nothing, and every such request lost the sidecar to per-request
 zstd or identity. A browser advertises whatever dictionary a
 `Use-As-Dictionary` response once told it to keep, so a store that registers
