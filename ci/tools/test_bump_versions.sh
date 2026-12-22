@@ -313,6 +313,16 @@ case "\$url" in
                 else
                     echo "[{\"tag_name\": \"openssl-${NEW_OPENSSL:-$CUR_OPENSSL}\", \"draft\": false, \"prerelease\": false}]"
                 fi ;;
+            html)
+                echo "<html>openssl-${NEW_OPENSSL:-$CUR_OPENSSL}</html>" ;;
+            capped)
+                # Every page is full and carries the pinned line's newer
+                # release: a read that stops at the cap must not pick it.
+                echo "["
+                for i in \$(seq 1 99); do
+                    echo " {\"tag_name\": \"openssl-3.5.\$i\", \"draft\": false, \"prerelease\": false},"
+                done
+                echo " {\"tag_name\": \"openssl-${NEW_OPENSSL:-$CUR_OPENSSL}\", \"draft\": false, \"prerelease\": false}]" ;;
             *)
                 echo "["; decoys
                 echo " {\"tag_name\": \"openssl-${NEW_OPENSSL:-$CUR_OPENSSL}\", \"draft\": false, \"prerelease\": false},"
@@ -1170,6 +1180,50 @@ if (
     fi
 else
     bad "openssl-page-two: script exited non-zero unexpectedly: $(cat "$SANDBOX/out.log")"
+fi
+
+say "== case: OpenSSL feed is not JSON (HTML came back) fails closed without edits =="
+make_sandbox SANDBOX
+snapshot_tracked
+bindir="$(OPENSSL_FEED=html NEW_OPENSSL=4.0.3 NEW_STABLE=1.30.5 stub_bin "$SANDBOX")"
+rc=0
+(
+    cd "$SANDBOX"
+    PATH="$bindir:$PATH" bash ci/tools/bump-versions.sh >"$SANDBOX/out.log" 2>&1
+) || rc=$?
+changed="$(changed_tracked)"
+if [ "$rc" -eq 0 ]; then
+    bad "openssl-not-json: script exited 0 on an HTML answer from the release feed"
+elif [ -n "$changed" ]; then
+    bad "openssl-not-json: tracked file(s) changed despite the feed failure:$changed"
+elif ! grep -Fq 'the OpenSSL release feed is not JSON' "$SANDBOX/out.log"; then
+    bad "openssl-not-json: unexpected log: $(cat "$SANDBOX/out.log")"
+else
+    ok "openssl-not-json: failed closed, named the bad feed, and edited nothing (the pending stable bump included)"
+fi
+
+say "== case: every capped OpenSSL page full and carrying a newer release of the pinned line -- must refuse, not pick =="
+make_sandbox SANDBOX
+argv_log="$SANDBOX/curl.argv"
+snapshot_tracked
+bindir="$(OPENSSL_FEED=capped NEW_OPENSSL=4.0.3 stub_bin "$SANDBOX")"
+rc=0
+(
+    cd "$SANDBOX"
+    CURL_ARGV_LOG="$argv_log" PATH="$bindir:$PATH" bash ci/tools/bump-versions.sh >"$SANDBOX/out.log" 2>&1
+) || rc=$?
+changed="$(changed_tracked)"
+if [ "$rc" -eq 0 ]; then
+    bad "openssl-capped: script exited 0 after reading only the capped pages"
+elif [ -n "$changed" ]; then
+    bad "openssl-capped: tracked file(s) changed from an incomplete read:$changed"
+elif ! grep -Fq 'the OpenSSL release feed did not end within 10 pages' "$SANDBOX/out.log"; then
+    bad "openssl-capped: unexpected log: $(cat "$SANDBOX/out.log")"
+elif ! grep -q 'openssl/openssl/releases?per_page=100&page=10' "$argv_log" \
+    || grep -q 'openssl/openssl/releases?per_page=100&page=11' "$argv_log"; then
+    bad "openssl-capped: paging did not stop at the cap: $(grep -o 'openssl/openssl/releases?per_page=100&page=[0-9]*' "$argv_log" | tr '\n' ' ')"
+else
+    ok "openssl-capped: read ten pages, no more, and refused with 4.0.3 on every one, edited nothing"
 fi
 
 if [ "$fail" -eq 0 ]; then
