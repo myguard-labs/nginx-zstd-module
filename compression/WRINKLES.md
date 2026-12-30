@@ -900,6 +900,62 @@ cycle and both load orders run on the dynamic build in the testkit job
 (tools/test_dict_hit_dynamic.sh): the suites' static build cannot
 unload the filter.
 
+### 35. A sidecar is checked against its file: `compression_static_verify_mtime`
+
+The handler only ever opened sidecars, which is gzip_static's contract
+and the parent's: the file a sidecar was made from is never looked at.
+The deploy script for the production trees that are updated in place
+(no release directories) therefore deletes the `.br` and `.zst` beside
+every file it replaces or removes, because the handler would go on
+serving the old bytes in the new file's name, or a deleted file's
+sidecar as if the file were there. That covers only deploys that go
+through the script.
+
+`compression_static_verify_mtime not_older|exact|off` moves the check
+into the handler. `exact` is the rule the production compressor already
+uses to decide a sidecar is done (it stamps each one with its file's
+mtime), and what the compressors' own commands do by default (measured:
+brotli 1.2.1, zstd 1.5.7 and gzip 1.13 all leave the output with the
+input's time). It catches a replacement in either direction, a restored
+older copy included, which a newer-than comparison cannot. `not_older`
+also passes sidecars written by a build step that does not stamp them,
+where `exact` would decline every one.
+
+Decisions:
+
+- The default is `not_older`, a departure from gzip_static made on
+  purpose: what the check prevents is the wrong bytes under a file's
+  name, and what it can cost is per-request compression of files whose
+  sidecars it turns down. The safety is what has to be switched off, in
+  the manner of the verified dictionary hashes. `exact` is not the
+  default because sidecars that were never stamped would all fail it,
+  silently.
+- The comparison is in whole seconds, the resolution of the times nginx
+  keeps for an open file. A file rewritten twice within one second, with
+  a sidecar from the first write, still matches. The production
+  compressor guards that window from its side: it compares size and
+  nanosecond mtime before and after reading a file and writes no sidecar
+  when they moved.
+- The file is looked up once per request, after the first sidecar has
+  opened, through the location's open file cache as a test_only entry (a
+  stat, no descriptor). Under that cache both times can be up to
+  open_file_cache_valid old. For `exact` a mixed pair, one fresh and one
+  cached, can only fail to match: a match needs both times from one
+  generation.
+- The check sits before the frame probe, so a stale sidecar costs no
+  read, and a sidecar that fails is treated exactly like one that is
+  missing: no Vary (only a usable sidecar earns it), the next coding,
+  then the file itself through the filter.
+- A request whose file is gone is declined outright, in `always` mode
+  too. A tree that keeps sidecars without their files serves 404s until
+  it says `off`: the one case the default breaks, and it breaks loudly.
+- Nothing is logged above debug level: a stale sidecar is what a deploy
+  looks like between the files landing and the compressor's next run.
+
+Pinned: 03-static.t TEST 45a to 45l, with five mutation controls (the
+check skipped, each rule swapped for the other, the missing file let
+through, the default turned off).
+
 ## Boundary coverage (post round 2)
 
 Round 2's overflow was a boundary bug, so the boundaries got a sweep

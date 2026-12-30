@@ -814,6 +814,7 @@ substr($::gz, 0, 10)
 # flagless zero-size buf trips the output chain's "zero size buf" alert
 --- user_files eval
 [ [ "page/x.shtml" => qq{before[<!--#include virtual="/inc/empty.txt" -->]after\n} ],
+  [ "inc/empty.txt" => "the file the empty sidecar stands for\n" ],
   [ "inc/empty.txt.gz" => "" ] ]
 --- config
     location /page/ {
@@ -1391,3 +1392,274 @@ compression static probe:
 compression static probe:
 --- no_error_log
 [error]
+
+
+
+=== TEST 45a: verify_mtime exact serves a sidecar that has its file's mtime
+--- user_files eval
+[ [ "st/hello.js" => $::src, '202601020304.05' ],
+  [ "st/hello.js.br" => $::br, '202601020304.05' ] ]
+--- config
+    location /st/ {
+        compression_static on;
+        compression_static_verify_mtime exact;
+        gzip_vary on;
+        root html;
+    }
+--- request
+GET /st/hello.js
+--- more_headers
+Accept-Encoding: br
+--- response_headers
+Content-Encoding: br
+--- response_body eval
+$::br
+--- no_error_log
+[error]
+
+
+
+=== TEST 45b: exact declines a sidecar older than its file: the file, no Vary
+# the file was replaced after its sidecar was written. A sidecar that
+# fails is like one that is not there, so it earns no Vary either.
+--- log_level: debug
+--- user_files eval
+[ [ "st/hello.js" => $::src, '202601020304.06' ],
+  [ "st/hello.js.br" => $::br, '202601020304.05' ] ]
+--- config
+    location /st/ {
+        compression_static on;
+        compression_static_verify_mtime exact;
+        gzip_vary on;
+        root html;
+    }
+--- request
+GET /st/hello.js
+--- more_headers
+Accept-Encoding: br
+--- raw_response_headers_unlike: Content-Encoding|Vary
+--- response_body eval
+$::src
+--- error_log eval
+qr/compression static: "[^"]*hello\.js\.br" is stale/
+--- no_error_log
+[error]
+
+
+
+=== TEST 45c: exact declines a sidecar NEWER than its file (a restored older copy)
+--- user_files eval
+[ [ "st/hello.js" => $::src, '202601020304.04' ],
+  [ "st/hello.js.br" => $::br, '202601020304.05' ] ]
+--- config
+    location /st/ {
+        compression_static on;
+        compression_static_verify_mtime exact;
+        gzip_vary on;
+        root html;
+    }
+--- request
+GET /st/hello.js
+--- more_headers
+Accept-Encoding: br
+--- raw_response_headers_unlike: Content-Encoding|Vary
+--- response_body eval
+$::src
+--- no_error_log
+[error]
+
+
+
+=== TEST 45d: not_older serves a sidecar written after its file
+--- user_files eval
+[ [ "st/hello.js" => $::src, '202601020304.04' ],
+  [ "st/hello.js.br" => $::br, '202601020304.05' ] ]
+--- config
+    location /st/ {
+        compression_static on;
+        compression_static_verify_mtime not_older;
+        gzip_vary on;
+        root html;
+    }
+--- request
+GET /st/hello.js
+--- more_headers
+Accept-Encoding: br
+--- response_headers
+Content-Encoding: br
+--- response_body eval
+$::br
+--- no_error_log
+[error]
+
+
+
+=== TEST 45e: not_older declines a sidecar older than its file
+--- user_files eval
+[ [ "st/hello.js" => $::src, '202601020304.06' ],
+  [ "st/hello.js.br" => $::br, '202601020304.05' ] ]
+--- config
+    location /st/ {
+        compression_static on;
+        compression_static_verify_mtime not_older;
+        gzip_vary on;
+        root html;
+    }
+--- request
+GET /st/hello.js
+--- more_headers
+Accept-Encoding: br
+--- raw_response_headers_unlike: Content-Encoding|Vary
+--- response_body eval
+$::src
+--- no_error_log
+[error]
+
+
+
+=== TEST 45f: exact does not serve the sidecar of a file that is gone
+--- user_files eval
+[ [ "st/hello.js.br" => $::br, '202601020304.05' ] ]
+--- config
+    location /st/ {
+        compression_static on;
+        compression_static_verify_mtime exact;
+        root html;
+    }
+--- request
+GET /st/hello.js
+--- more_headers
+Accept-Encoding: br
+--- error_code: 404
+--- raw_response_headers_unlike: Content-Encoding
+
+
+
+=== TEST 45g: not_older does not serve it either
+--- user_files eval
+[ [ "st/hello.js.br" => $::br, '202601020304.05' ] ]
+--- config
+    location /st/ {
+        compression_static on;
+        compression_static_verify_mtime not_older;
+        root html;
+    }
+--- request
+GET /st/hello.js
+--- more_headers
+Accept-Encoding: br
+--- error_code: 404
+--- raw_response_headers_unlike: Content-Encoding
+
+
+
+=== TEST 45h: off serves that sidecar and never looks at the file
+# the control for 45f and 45g, and for 45b: turned off, a sidecar is
+# all the handler opens.
+--- user_files eval
+[ [ "st/hello.js.br" => $::br, '202601020304.05' ],
+  [ "st/newer.js" => $::src, '202601020304.06' ],
+  [ "st/newer.js.br" => $::br, '202601020304.05' ] ]
+--- config
+    location /st/ {
+        compression_static on;
+        compression_static_verify_mtime off;
+        root html;
+    }
+--- pipelined_requests eval
+["GET /st/hello.js", "GET /st/newer.js"]
+--- more_headers
+Accept-Encoding: br
+--- response_headers eval
+["Content-Encoding: br", "Content-Encoding: br"]
+--- response_body eval
+[$::br, $::br]
+--- no_error_log
+[error]
+
+
+
+=== TEST 45i: always is held to the rule too
+--- user_files eval
+[ [ "st/hello.js" => $::src, '202601020304.06' ],
+  [ "st/hello.js.br" => $::br, '202601020304.05' ] ]
+--- config
+    location /st/ {
+        compression_static always;
+        compression_static_verify_mtime exact;
+        root html;
+    }
+--- request
+GET /st/hello.js
+--- raw_response_headers_unlike: Content-Encoding
+--- response_body eval
+$::src
+--- no_error_log
+[error]
+
+
+
+=== TEST 45j: a stale sidecar gives way to the next coding's fresh one
+--- user_files eval
+[ [ "st/hello.js" => $::src, '202601020304.06' ],
+  [ "st/hello.js.br" => $::br, '202601020304.05' ],
+  [ "st/hello.js.zst" => $::zst, '202601020304.06' ] ]
+--- config
+    location /st/ {
+        compression_static on;
+        compression_static_order br zstd;
+        compression_static_verify_mtime exact;
+        gzip_vary on;
+        root html;
+    }
+--- request
+GET /st/hello.js
+--- more_headers
+Accept-Encoding: br, zstd
+--- response_headers
+Content-Encoding: zstd
+Vary: Accept-Encoding
+--- response_body eval
+$::zst
+--- no_error_log
+[error]
+
+
+
+=== TEST 45k: the value is one of off, exact and not_older
+--- config
+    location /st/ {
+        compression_static on;
+        compression_static_verify_mtime on;
+        root html;
+    }
+--- must_die
+--- error_log
+invalid value "on"
+
+
+
+=== TEST 45l: with no directive the rule is not_older
+# a sidecar older than its file is declined, and one that is gone with
+# its file is not served either; 45h is what "off" does with both.
+--- user_files eval
+[ [ "st/hello.js.br" => $::br, '202601020304.05' ],
+  [ "st/newer.js" => $::src, '202601020304.06' ],
+  [ "st/newer.js.br" => $::br, '202601020304.05' ],
+  [ "st/older.js" => $::src, '202601020304.04' ],
+  [ "st/older.js.br" => $::br, '202601020304.05' ] ]
+--- config
+    location /st/ {
+        compression_static on;
+        root html;
+    }
+--- pipelined_requests eval
+["GET /st/newer.js", "GET /st/older.js", "GET /st/hello.js"]
+--- more_headers
+Accept-Encoding: br
+--- error_code eval
+[200, 200, 404]
+--- response_headers eval
+["!Content-Encoding", "Content-Encoding: br", "!Content-Encoding"]
+--- response_body_like eval
+[qr/\Astatic fixture body/, qr/./s, qr/404 Not Found/]
