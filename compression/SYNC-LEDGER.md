@@ -446,6 +446,12 @@ max-length tool tests). The 🔜 ports below run against that tree. RFC #312
 | 367 | (ours) the pin-bump test's OpenSSL feed carries two lines on the pinned major, 4.0.3 ahead of the newest release and 4.1.0 after it, so a reader that kept the first or the last release it met on that major no longer passes all 41 cases | ➖ upstream tooling; arrives with the sync | ➖ | from CodeRabbit's last comment on 356, made after the merge |
 | 368 | (ours) `ngx_http_zstd_coding_weight()`, the shared Accept-Encoding header's single-value wrapper, becomes `static ngx_inline`: this module asks only about the whole field and never calls it, and as a plain static it was an unused-function error in both modules here, the second thing 338's adoption waited on | ✅ carried as 90075c4, a cherry-pick of the pull request's commit, with the adoption in 3c15912 behind it; if the pull request merges as filed, the sync changes nothing in that file | YES at handover, with 338 | no code changes: the machine code of the parent's two modules is byte-identical before and after |
 
+### Batch: #369 (2026-12-30) — ours, open upstream; written here first as 205876e
+
+| # | subject | disposition | brotli? | notes |
+|---|---|---|---|---|
+| 369 | (ours) `zstd_static_verify_mtime` (`not_older`, `exact` or `off`; default `not_older`): the static handler checks a `.zst` against the file it was made from before serving it. It used to open the `.zst` alone, as gzip_static does, and so kept serving a replaced file's old `.zst` in the new file's name, and a deleted file's `.zst` as if the file were there | ✅ 205876e, written here first: `compression_static_verify_mtime`, the same three values and the same default, looked up once per request for whichever sidecar the order reaches (WRINKLES 35) | 🔜 pull request 1 on mreiden/ngx_brotli: `brotli_static_verify_mtime`, the same rule | the default changes behaviour for a tree that keeps sidecars without their files, which must say `off`. The parent may prefer to ship it as `off`; the three trees would then differ in the default alone |
+
 ## brotli/ subtree refreshes
 
 The subtree is the fork's tree, verbatim. It is never edited in this
