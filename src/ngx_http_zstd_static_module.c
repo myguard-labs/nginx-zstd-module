@@ -86,6 +86,11 @@
 #define NGX_HTTP_ZSTD_STATIC_ON         1
 #define NGX_HTTP_ZSTD_STATIC_ALWAYS     2
 
+/* zstd_static_verify_mtime */
+#define NGX_HTTP_ZSTD_STATIC_MTIME_OFF        0
+#define NGX_HTTP_ZSTD_STATIC_MTIME_EXACT      1
+#define NGX_HTTP_ZSTD_STATIC_MTIME_NOT_OLDER  2
+
 /*
  * FLOOR for the probe read size under directio: O_DIRECT requires
  * buffer, offset and length aligned to the device's logical block
@@ -278,6 +283,7 @@ ngx_http_zstd_static_dio_err_should_log(ngx_log_t *log, ssize_t n)
 typedef struct {
     ngx_uint_t  enable;
     ngx_flag_t  dict_bypass;
+    ngx_uint_t  verify_mtime;
 } ngx_http_zstd_static_conf_t;
 
 
@@ -365,6 +371,14 @@ static ngx_conf_enum_t  ngx_http_zstd_static[] = {
 };
 
 
+static ngx_conf_enum_t  ngx_http_zstd_static_mtime[] = {
+    { ngx_string("off"), NGX_HTTP_ZSTD_STATIC_MTIME_OFF },
+    { ngx_string("exact"), NGX_HTTP_ZSTD_STATIC_MTIME_EXACT },
+    { ngx_string("not_older"), NGX_HTTP_ZSTD_STATIC_MTIME_NOT_OLDER },
+    { ngx_null_string, 0 }
+};
+
+
 static char * ngx_http_zstd_static_set_enable_slot(ngx_conf_t *cf,
     ngx_command_t *cmd, void *conf);
 static char * ngx_http_zstd_static_set_dict_bypass_slot(ngx_conf_t *cf,
@@ -386,6 +400,13 @@ static ngx_command_t  ngx_http_zstd_static_commands[] = {
       NGX_HTTP_LOC_CONF_OFFSET,
       offsetof(ngx_http_zstd_static_conf_t, dict_bypass),
       NULL },
+
+    { ngx_string("zstd_static_verify_mtime"),
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_CONF_TAKE1,
+      ngx_conf_set_enum_slot,
+      NGX_HTTP_LOC_CONF_OFFSET,
+      offsetof(ngx_http_zstd_static_conf_t, verify_mtime),
+      &ngx_http_zstd_static_mtime },
 
     ngx_null_command
 };
@@ -1752,6 +1773,66 @@ ngx_http_zstd_static_negotiate(ngx_http_request_t *r,
 }
 
 
+/*
+ * zstd_static_verify_mtime: the modification time of the file the request
+ * names, which the .zst beside it was made from. NGX_DECLINED when no
+ * regular file is there.
+ *
+ * It goes through the location's open file cache when there is one, as a
+ * test_only entry: a stat, no descriptor. Both times are then as old as
+ * that cache lets them be, like everything else it serves.
+ */
+static ngx_int_t
+ngx_http_zstd_static_source_mtime(ngx_http_request_t *r,
+    ngx_http_core_loc_conf_t *clcf, time_t *mtime)
+{
+    size_t                 root;
+    u_char                *last;
+    ngx_str_t              path;
+    ngx_open_file_info_t   of;
+
+    last = ngx_http_map_uri_to_path(r, &path, &root, 0);
+    if (last == NULL) {
+        return NGX_ERROR;
+    }
+
+    path.len = last - path.data;
+
+    ngx_memzero(&of, sizeof(ngx_open_file_info_t));
+
+    of.test_only = 1;
+    of.valid = clcf->open_file_cache_valid;
+    of.min_uses = clcf->open_file_cache_min_uses;
+    of.errors = clcf->open_file_cache_errors;
+    of.events = clcf->open_file_cache_events;
+
+    if (ngx_http_set_disable_symlinks(r, clcf, &path, &of) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+    if (ngx_open_cached_file(clcf->open_file_cache, &path, &of, r->pool)
+        != NGX_OK)
+    {
+        /* of.err 0 is the cache failing, anything else the file */
+        return of.err == 0 ? NGX_ERROR : NGX_DECLINED;
+    }
+
+    if (of.is_dir) {
+        return NGX_DECLINED;
+    }
+
+#if !(NGX_WIN32)
+    if (!of.is_file) {
+        return NGX_DECLINED;
+    }
+#endif
+
+    *mtime = of.mtime;
+
+    return NGX_OK;
+}
+
+
 static ngx_int_t
 ngx_http_zstd_static_handler(ngx_http_request_t *r)
 {
@@ -1759,7 +1840,7 @@ ngx_http_zstd_static_handler(ngx_http_request_t *r)
     ngx_int_t                     rc;
     ngx_uint_t                    accepts, malformed, verdict;
     ngx_uint_t                    level;
-    time_t                        good_valid;
+    time_t                        good_valid, src_mtime;
     size_t                        root;
     ngx_str_t                     path;
     ngx_log_t                    *log;
@@ -1886,6 +1967,50 @@ ngx_http_zstd_static_handler(ngx_http_request_t *r)
 
 #endif /* !NGX_WIN32 */
 
+    /*
+     * zstd_static_verify_mtime: the .zst is served only for a file that is
+     * still there and still the one it was made from, going by the two
+     * modification times. Turned off, the .zst of a file that was since
+     * replaced keeps being served in the new file's name, and the .zst of
+     * a deleted file as if the file were there (gzip_static does both).
+     * "not_older", the default, accepts a .zst written at or after its
+     * file's time; "exact" wants the times equal, which is how `zstd`
+     * leaves its output and how a deploy tool that stamps its .zst files
+     * does.
+     *
+     * A .zst that fails is like one that is not there: no Vary is earned,
+     * and the request goes on to the file itself, which the filter module
+     * compresses per request. Before the frame probe, so a stale .zst
+     * costs no read. "always" is held to it too.
+     */
+    if (zscf->verify_mtime != NGX_HTTP_ZSTD_STATIC_MTIME_OFF) {
+
+        src_mtime = 0;
+
+        rc = ngx_http_zstd_static_source_mtime(r, clcf, &src_mtime);
+        if (rc == NGX_ERROR) {
+            return NGX_HTTP_INTERNAL_SERVER_ERROR;
+        }
+
+        if (rc == NGX_DECLINED) {
+            ngx_log_debug1(NGX_LOG_DEBUG_HTTP, log, 0,
+                           "zstd static: no file for \"%s\", not served",
+                           path.data);
+            return NGX_DECLINED;
+        }
+
+        if (zscf->verify_mtime == NGX_HTTP_ZSTD_STATIC_MTIME_EXACT
+            ? of.mtime != src_mtime
+            : of.mtime < src_mtime)
+        {
+            ngx_log_debug3(NGX_LOG_DEBUG_HTTP, log, 0,
+                           "zstd static: \"%s\" is stale (its mtime %T, "
+                           "its file's %T), not served",
+                           path.data, of.mtime, src_mtime);
+            return NGX_DECLINED;
+        }
+    }
+
 #if (NGX_HTTP_ZSTD_STATIC_HAVE_PROBE)
     good_valid = clcf->open_file_cache == NULL
                      ? 0 : clcf->open_file_cache_valid;
@@ -2011,8 +2136,8 @@ ngx_http_zstd_static_create_loc_conf(ngx_conf_t *cf)
     ngx_http_zstd_static_conf_t  *conf;
 
     /*
-     * ngx_palloc(), not ngx_pcalloc(): both fields are unconditionally
-     * overwritten below before anything can read them, so zero-filling
+     * ngx_palloc(), not ngx_pcalloc(): every field is unconditionally
+     * overwritten below before anything can read it, so zero-filling
      * first is dead work. Do NOT copy this substitution to a conf struct
      * whose fields are conditionally written — the main conf
      * (ngx_http_zstd_static_main_conf_t.any_enabled) deliberately
@@ -2025,6 +2150,7 @@ ngx_http_zstd_static_create_loc_conf(ngx_conf_t *cf)
 
     conf->enable = NGX_CONF_UNSET_UINT;
     conf->dict_bypass = NGX_CONF_UNSET;
+    conf->verify_mtime = NGX_CONF_UNSET_UINT;
 
     return conf;
 }
@@ -2039,6 +2165,8 @@ ngx_http_zstd_static_merge_loc_conf(ngx_conf_t *cf, void *parent, void *child)
     ngx_conf_merge_uint_value(conf->enable, prev->enable,
                               NGX_HTTP_ZSTD_STATIC_OFF);
     ngx_conf_merge_value(conf->dict_bypass, prev->dict_bypass, 0);
+    ngx_conf_merge_uint_value(conf->verify_mtime, prev->verify_mtime,
+                              NGX_HTTP_ZSTD_STATIC_MTIME_NOT_OLDER);
 
     /*
      * G5: there is no longer a gzip_vary-off warning here. The content

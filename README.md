@@ -46,6 +46,7 @@ This is a hardened fork: every PR is exercised against **nginx mainline**, the f
   * [ngx_http_zstd_static_module](#ngx_http_zstd_static_module)
     * [zstd_static](#zstd_static)
     * [zstd_static_dict_bypass](#zstd_static_dict_bypass)
+    * [zstd_static_verify_mtime](#zstd_static_verify_mtime)
 * [Variables](#variables)
   * [$zstd_ratio](#zstd_ratio)
   * [$zstd_bytes_in](#zstd_bytes_in)
@@ -1261,8 +1262,8 @@ Controls how pre-compressed `.zst` files are served.
 | Value | Behaviour |
 |---|---|
 | `off` | Disabled. Always serve the original file. |
-| `on` | Check whether the client supports zstd (`Accept-Encoding: zstd`). If yes and a `.zst` file exists, serve it. Otherwise fall back to the original. Emits `Vary: Accept-Encoding` automatically on both outcomes. |
-| `always` | Serve the `.zst` file if it exists regardless of `Accept-Encoding`, except for a request the filter module would answer with `dcz` when [`zstd_static_dict_bypass`](#zstd_static_dict_bypass) is enabled. Use this when you know all other clients support zstd (e.g. internal services). |
+| `on` | Check whether the client supports zstd (`Accept-Encoding: zstd`). If yes and a `.zst` file exists that [`zstd_static_verify_mtime`](#zstd_static_verify_mtime) accepts, serve it. Otherwise fall back to the original. Emits `Vary: Accept-Encoding` automatically on both outcomes. |
+| `always` | Serve the `.zst` file if it exists and [`zstd_static_verify_mtime`](#zstd_static_verify_mtime) accepts it, regardless of `Accept-Encoding`, except for a request the filter module would answer with `dcz` when [`zstd_static_dict_bypass`](#zstd_static_dict_bypass) is enabled. Use this when you know all other clients support zstd (e.g. internal services). |
 
 When set to `on`, the module emits a `Vary: Accept-Encoding` response header itself as soon as a `.zst` sibling makes the URI depend on `Accept-Encoding` — including on the fallback path where the client does not accept zstd and the original file is served. Correct caching by proxies and CDNs therefore does not require [`gzip_vary`](https://nginx.org/en/docs/http/ngx_http_gzip_module.html#gzip_vary); setting `gzip_vary on` is compatible and never produces a duplicate header. With [`zstd_static_dict_bypass`](#zstd_static_dict_bypass) off, `zstd_static always` ignores `Accept-Encoding` and emits no `Vary`; the opt-in bypass is the exception described below.
 
@@ -1339,6 +1340,39 @@ to ask, and the handler stands aside on the request headers alone; nginx
 warns about that configuration at load. Enable the directive only on
 locations whose dictionary-aware clients should prefer runtime dcz
 negotiation over a precompressed sidecar.
+
+### zstd_static_verify_mtime
+
+**Syntax:** `zstd_static_verify_mtime not_older | exact | off;`
+**Default:** `zstd_static_verify_mtime not_older;`
+**Context:** `http, server, location`
+
+Checks a `.zst` against the file it was made from before serving it.
+
+| Value | Behaviour |
+|---|---|
+| `not_older` | A regular file must exist at the request's own path, and the `.zst` must not be older than it. |
+| `exact` | The file must exist and the two modification times must be equal, to the second. |
+| `off` | The file is not looked at: the `.zst` alone decides, as with nginx's `gzip_static`. |
+
+Without the check a `.zst` goes on being served after its file is replaced,
+in the new file's name, and after its file is deleted, as if the file were
+still there. `not_older` catches both for any tool that writes the `.zst`
+after the file. `exact` also catches a file restored from an older copy,
+which `not_older` cannot tell from a fresh one: `zstd` leaves its output with
+the input's modification time by default, and a deploy tool can stamp it the
+same way.
+
+A `.zst` that fails the check is treated as absent. The request goes on to
+the file itself, which the filter module compresses per request where it is
+enabled, and no `Vary: Accept-Encoding` is emitted on its account. A request
+whose file is gone gets the 404 it would get with no `.zst`. `zstd_static
+always` is held to the same rule, so a tree that keeps `.zst` files without
+the originals needs `zstd_static_verify_mtime off`.
+
+The check costs one `stat()` of the file for each request a `.zst` could
+serve. It goes through `open_file_cache` where the location has one, and both
+times are then as old as that cache allows.
 
 ---
 
