@@ -381,13 +381,14 @@ jobs:
           trap './objs/nginx.exe -s quit -p . -c conf/nginx.conf >/dev/null 2>&1 || true' EXIT
           # get PATH [curl option...]: prints the status code and leaves the
           # headers in smoke.headers and the body in smoke.body. nginx may
-          # still be starting, so a failed connection is tried again for ten
-          # seconds.
+          # still be starting, so a request that fails, or has no answer
+          # within two seconds, is made again, forty times at most.
           get() {
             local path=$1 code
             shift
             for _ in $(seq 40); do
-              if code=$(curl -s -o smoke.body -D smoke.headers -w '%{http_code}' \
+              if code=$(curl -s --connect-timeout 2 --max-time 2 \
+                             -o smoke.body -D smoke.headers -w '%{http_code}' \
                              "$@" "http://127.0.0.1:18081$path"); then
                 echo "$code"
                 return 0
@@ -400,7 +401,7 @@ jobs:
           # zstd_response PATH LABEL: 200, Content-Encoding: zstd, and a body
           # that decodes to html/plain.txt.
           zstd_response() {
-            local code
+            local code actual
             code=$(get "$1" -H 'Accept-Encoding: zstd')
             if [ "$code" != 200 ] \
                || ! tr -d '\r' < smoke.headers | grep -qix 'Content-Encoding: zstd'; then
@@ -408,7 +409,13 @@ jobs:
               cat smoke.headers >&2
               exit 1
             fi
-            if [ "$(zstd -dc smoke.body | sha256sum)" != "$expected" ]; then
+            # The decoder's own verdict first: a frame cut short can still
+            # give every expected byte before zstd reports the error.
+            if ! actual=$(zstd -dc smoke.body | sha256sum); then
+              echo "$2 zstd response did not decode" >&2
+              exit 1
+            fi
+            if [ "$actual" != "$expected" ]; then
               echo "$2 zstd response decoded to unexpected bytes" >&2
               exit 1
             fi
