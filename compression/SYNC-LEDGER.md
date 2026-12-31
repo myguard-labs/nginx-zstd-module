@@ -452,6 +452,12 @@ max-length tool tests). The 🔜 ports below run against that tree. RFC #312
 |---|---|---|---|---|
 | 369 | (ours) `zstd_static_verify_mtime` (`not_older`, `exact` or `off`; default `not_older`): the static handler checks a `.zst` against the file it was made from before serving it. It used to open the `.zst` alone, as gzip_static does, and so kept serving a replaced file's old `.zst` in the new file's name, and a deleted file's `.zst` as if the file were there | ✅ 205876e, written here first: `compression_static_verify_mtime`, the same three values and the same default, looked up once per request for whichever sidecar the order reaches (WRINKLES 35) | 🔜 pull request 1 on mreiden/ngx_brotli: `brotli_static_verify_mtime`, the same rule | the default changes behaviour for a tree that keeps sidecars without their files, which must say `off`. The parent may prefer to ship it as `off`; the three trees would then differ in the default alone |
 
+### Batch: #370 (2026-12-31) — ours, open upstream; its request timeouts applied here as 5c62850
+
+| # | subject | disposition | brotli? | notes |
+|---|---|---|---|---|
+| 370 | (ours) the Windows MinGW job's request smoke runs without Python: MSYS2 stopped building `python-zstandard` for MINGW64 on 2026-12-26 and the job could no longer install it, so the step asks with curl, decodes with the `zstd` CLI and compares SHA-256 hashes. Review added a two-second limit on each request and a check of the decoder's exit status before the hashes are compared: a frame one byte short gave every expected byte while zstd reported the error | ➖ upstream Windows CI; nothing here installs that package. Both review points were checked against this tree. Nothing here compares a decoder's output without its status: the suites' `cli_decode` and the three Python tools refuse a failed decode, and the shell callers compare the bytes as sent. Four curl calls to a test server had no time limit, in the static-sidecar shape step and in `test_dict_hit_dynamic.sh`, and have one since 5c62850 | ➖ its tools check the decoder's status and set a timeout on each request, and its suites and workflow make no curl request to a test server | the MinGW failure among this pull request's checks is that job |
+
 ## brotli/ subtree refreshes
 
 The subtree is the fork's tree, verbatim. It is never edited in this
