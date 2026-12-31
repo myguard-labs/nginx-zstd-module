@@ -336,17 +336,16 @@ jobs:
         run: |
           set -euo pipefail
           cd "nginx-$NGINX_VERSION"
-          pacman --noconfirm -S --needed mingw-w64-x86_64-python-zstandard
           mkdir -p conf logs html
-          python - <<'PY'
-          import pathlib, zstandard
-
-          root = pathlib.Path("html")
-          plain = b"windows dynamic zstd smoke\n" * 256
-          root.joinpath("plain.txt").write_bytes(plain)
-          root.joinpath("static.txt").write_bytes(plain)
-          root.joinpath("static.txt.zst").write_bytes(zstandard.ZstdCompressor().compress(plain))
-          PY
+          # curl, sha256sum and the zstd command only: the steps above already
+          # use or install all three, and MSYS2 builds no Python zstandard
+          # binding for MINGW64.
+          for _ in $(seq 256); do
+            echo 'windows dynamic zstd smoke'
+          done > html/plain.txt
+          cp html/plain.txt html/static.txt
+          zstd -q -f -k html/static.txt
+          expected=$(sha256sum < html/plain.txt)
           cat > conf/nginx.conf <<'EOF'
           load_module objs/ngx_http_zstd_filter_module.so;
           load_module objs/ngx_http_zstd_static_module.so;
@@ -380,42 +379,44 @@ jobs:
             exit 1
           fi
           trap './objs/nginx.exe -s quit -p . -c conf/nginx.conf >/dev/null 2>&1 || true' EXIT
-          python - <<'PY'
-          import http.client, time, zstandard
-
-          expected = b"windows dynamic zstd smoke\n" * 256
-
-          def request(path, accept=True):
-              headers = {"Accept-Encoding": "zstd"} if accept else {}
-              for _ in range(40):
-                  try:
-                      conn = http.client.HTTPConnection("127.0.0.1", 18081, timeout=2)
-                      conn.request("GET", path, headers=headers)
-                      resp = conn.getresponse()
-                      body = resp.read()
-                      return resp.status, dict(resp.getheaders()), body
-                  except OSError:
-                      time.sleep(0.25)
-                  finally:
-                      try:
-                          conn.close()
-                      except Exception:
-                          pass
-              raise SystemExit("nginx did not answer")
-
-          status, headers, body = request("/plain.txt")
-          if status != 200 or headers.get("Content-Encoding") != "zstd":
-              raise SystemExit(f"dynamic zstd response missing: {status} {headers!r}")
-          if zstandard.ZstdDecompressor().decompress(body) != expected:
-              raise SystemExit("dynamic zstd response decoded to unexpected bytes")
-
-          status, headers, body = request("/static.txt")
-          if status != 200 or headers.get("Content-Encoding") != "zstd":
-              raise SystemExit(f"static zstd response missing: {status} {headers!r}")
-          if zstandard.ZstdDecompressor().decompress(body) != expected:
-              raise SystemExit("static zstd response decoded to unexpected bytes")
-
-          status, _, _ = request("/missing.txt", accept=False)
-          if status != 404:
-              raise SystemExit(f"missing static file returned {status}, not 404")
-          PY
+          # get PATH [curl option...]: prints the status code and leaves the
+          # headers in smoke.headers and the body in smoke.body. nginx may
+          # still be starting, so a failed connection is tried again for ten
+          # seconds.
+          get() {
+            local path=$1 code
+            shift
+            for _ in $(seq 40); do
+              if code=$(curl -s -o smoke.body -D smoke.headers -w '%{http_code}' \
+                             "$@" "http://127.0.0.1:18081$path"); then
+                echo "$code"
+                return 0
+              fi
+              sleep 0.25
+            done
+            echo 'nginx did not answer' >&2
+            return 1
+          }
+          # zstd_response PATH LABEL: 200, Content-Encoding: zstd, and a body
+          # that decodes to html/plain.txt.
+          zstd_response() {
+            local code
+            code=$(get "$1" -H 'Accept-Encoding: zstd')
+            if [ "$code" != 200 ] \
+               || ! tr -d '\r' < smoke.headers | grep -qix 'Content-Encoding: zstd'; then
+              echo "$2 zstd response missing: $code" >&2
+              cat smoke.headers >&2
+              exit 1
+            fi
+            if [ "$(zstd -dc smoke.body | sha256sum)" != "$expected" ]; then
+              echo "$2 zstd response decoded to unexpected bytes" >&2
+              exit 1
+            fi
+          }
+          zstd_response /plain.txt dynamic
+          zstd_response /static.txt static
+          code=$(get /missing.txt)
+          if [ "$code" != 404 ]; then
+            echo "missing static file returned $code, not 404" >&2
+            exit 1
+          fi
