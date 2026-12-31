@@ -345,11 +345,13 @@ jobs:
           objs/nginx -p "$PWD/wprefix" -c w.conf
           trap 'objs/nginx -p "$PWD/wprefix" -c w.conf -s stop' EXIT
           sleep 0.5
-          ce=$(curl -s -o body.zst -D- -H 'Accept-Encoding: zstd' \
+          # --max-time: a server that accepts and never answers fails the
+          # step in ten seconds, not at the job's timeout
+          ce=$(curl -sS --max-time 10 -o body.zst -D- -H 'Accept-Encoding: zstd' \
                http://127.0.0.1:18098/f/a.txt | grep -i '^Content-Encoding:' | tr -d '\r')
           [ "$ce" = "Content-Encoding: zstd" ]
           cmp body.zst wprefix/html/f/a.txt.zst
-          ce=$(curl -s -o /dev/null -D- -H 'Accept-Encoding: br' \
+          ce=$(curl -sS --max-time 10 -o /dev/null -D- -H 'Accept-Encoding: br' \
                http://127.0.0.1:18098/f/a.txt | grep -i '^Content-Encoding:' | tr -d '\r')
           [ "$ce" = "Content-Encoding: br" ]
 

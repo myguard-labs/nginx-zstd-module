@@ -106,7 +106,7 @@ start() {
     # the file itself, so the probe logs nothing the final check would
     # take for an error
     for _ in 1 2 3 4 5 6 7 8 9 10; do
-        curl -s -o /dev/null "http://127.0.0.1:$port/f/app.js" && return 0
+        curl -s --max-time 2 -o /dev/null "http://127.0.0.1:$port/f/app.js" && return 0
         sleep 0.2
     done
     echo "FAIL: $1: nginx did not answer on $port" >&2
@@ -116,10 +116,17 @@ start() {
 
 # check LABEL AVAILABLE_DICTIONARY WANT_CODING [WANT_BODY [WANT_VARY]]
 check() {
-    local got body vary
-    curl -s -D "$work/h" -o "$work/b" \
+    local got body vary rc=0
+    # --max-time: a server that accepts and never answers is a failure of
+    # this check, in ten seconds, not a run that waits for the job's timeout
+    curl -s --max-time 10 -D "$work/h" -o "$work/b" \
         -H 'Accept-Encoding: gzip, deflate, br, zstd, dcb, dcz' \
-        -H "Available-Dictionary: :$2:" "http://127.0.0.1:$port/f/app.js"
+        -H "Available-Dictionary: :$2:" "http://127.0.0.1:$port/f/app.js" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "FAIL: $1: the request failed (curl exit $rc; 28 is its timeout)" >&2
+        failures=$((failures + 1))
+        return
+    fi
     # No Content-Encoding (identity) is an answer, not a grep failure.
     got=$({ grep -i '^content-encoding:' "$work/h" || true; } | tr -d '\r' | awk '{print $2}')
     got=${got:-identity}
