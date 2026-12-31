@@ -1663,3 +1663,33 @@ Accept-Encoding: br
 ["!Content-Encoding", "Content-Encoding: br", "!Content-Encoding"]
 --- response_body_like eval
 [qr/\Astatic fixture body/, qr/./s, qr/404 Not Found/]
+
+
+
+=== TEST 45m: the check stats the file and leaves it out of open_file_cache
+# with a cache, ngx_open_cached_file() opens what it is asked about and
+# keeps the descriptor, test_only or not, and turns O_DIRECT on for a
+# lookup that left directio at zero. The check asks without the cache:
+# the sidecar gets its cache entry and the file gets none.
+--- log_level: debug
+--- user_files eval
+[ [ "st/hello.js" => $::src, '202601020304.05' ],
+  [ "st/hello.js.br" => $::br, '202601020304.05' ] ]
+--- config
+    open_file_cache max=10 inactive=60s;
+    open_file_cache_valid 60s;
+    location /st/ {
+        compression_static on;
+        gzip_vary on;
+        root html;
+    }
+--- request
+GET /st/hello.js
+--- more_headers
+Accept-Encoding: br
+--- response_headers
+Content-Encoding: br
+--- error_log eval
+qr/cached open file: [^,]*hello\.js\.br, fd:/
+--- no_error_log eval
+[qr/cached open file: [^,]*hello\.js, fd:/, qr/\[error\]/]

@@ -937,11 +937,20 @@ Decisions:
   nanosecond mtime before and after reading a file and writes no sidecar
   when they moved.
 - The file is looked up once per request, after the first sidecar has
-  opened, through the location's open file cache as a test_only entry (a
-  stat, no descriptor). Under that cache both times can be up to
-  open_file_cache_valid old. For `exact` a mixed pair, one fresh and one
-  cached, can only fail to match: a match needs both times from one
-  generation.
+  opened, with a plain stat() and NOT through the location's
+  open_file_cache. The first version went through the cache as a
+  test_only lookup, on the belief that test_only meant "a stat, no
+  descriptor". It means that only without a cache: with one,
+  ngx_open_cached_file() opens the file and keeps the descriptor, and
+  takes directio from the caller, so the zeroed lookup turned O_DIRECT
+  on for the cached descriptor the file's own responses then shared
+  (found in review of the parent's twin, 369; nginx's own test_only
+  callers copy directio and read_ahead from the location for this
+  reason). The cached lookup also needed the file readable where a stat
+  does not, and held a second cache entry for every sidecar. Asked
+  directly, a replaced file is seen at once, while the sidecar's own
+  entry may still be up to open_file_cache_valid old; a pair of
+  different ages can only fail the check.
 - The check sits before the frame probe, so a stale sidecar costs no
   read, and a sidecar that fails is treated exactly like one that is
   missing: no Vary (only a usable sidecar earns it), the next coding,
@@ -952,9 +961,9 @@ Decisions:
 - Nothing is logged above debug level: a stale sidecar is what a deploy
   looks like between the files landing and the compressor's next run.
 
-Pinned: 03-static.t TEST 45a to 45l, with five mutation controls (the
+Pinned: 03-static.t TEST 45a to 45m, with six mutation controls (the
 check skipped, each rule swapped for the other, the missing file let
-through, the default turned off).
+through, the default turned off, the lookup sent through the cache).
 
 ## Boundary coverage (post round 2)
 

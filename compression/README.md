@@ -176,9 +176,11 @@ no `Vary`, the next coding in the order is tried, and with none left
 the file itself is served, compressed per request where the filter
 module is on. A request whose file is gone gets the 404 it would get
 with no sidecar. `always` is held to the same rule. The cost is one
-`stat()` of the file for each request a sidecar could serve, through
-`open_file_cache` where the location has one, in which case both times
-are as old as that cache allows.
+`stat()` of the file for each request a sidecar could serve. It does
+not go through `open_file_cache`: a lookup there opens the file and
+keeps it open, which would hold a second cache entry for every sidecar
+served, and a file replaced since would go unnoticed until its entry
+expired.
 
 **Dictionary negotiation**, which makes the dictionary codings
 servable: RFC 9842
