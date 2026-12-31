@@ -2114,3 +2114,31 @@ Accept-Encoding: zstd
 --- must_die
 --- error_log
 invalid value "on"
+
+
+
+=== TEST 73: the check stats the file and leaves it out of open_file_cache
+# With a cache, ngx_open_cached_file() opens what it is asked about and keeps
+# the descriptor, test_only or not, and turns O_DIRECT on for a lookup that
+# left directio at zero. The check asks without the cache: the .zst gets its
+# cache entry and the file gets none.
+--- config
+    open_file_cache max=10 inactive=60s;
+    open_file_cache_valid 60s;
+    location /vm/ {
+        zstd_static on;
+        root html;
+    }
+--- user_files eval
+">>> vm/a.txt 202601020304.05\n" . "identity body\n"
+. ">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+--- request
+GET /vm/a.txt
+--- more_headers
+Accept-Encoding: zstd
+--- response_headers
+Content-Encoding: zstd
+--- error_log eval
+qr/cached open file: [^,]*a\.txt\.zst, fd:/
+--- no_error_log eval
+[qr/cached open file: [^,]*a\.txt, fd:/, qr/\[alert\]/]
