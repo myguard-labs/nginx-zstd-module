@@ -26,7 +26,9 @@
  * file: they slice the function bodies out of it with
  * ci/fuzz/extract_parser.sh and supply those few names from
  * ci/fuzz/ngx_shim.h, so the code they exercise is the shipped code and
- * never a copy.
+ * never a copy. One fixture does include it, to be compiled and nothing
+ * more: ci/tests/unit/test_accept_encoding_request_only.c, through the
+ * stand-in nginx headers in ci/tests/unit/ae-consumer/.
  *
  * Every function is ngx_http_zstd_common.h's, moved verbatim. The zstd
  * wrappers that fix the coding name -- ngx_http_zstd_accept_encoding(),
@@ -498,8 +500,12 @@ ngx_http_zstd_coding_weight_ex(const ngx_str_t *ae, const char *coding,
  * Effective weight for `coding` in one Accept-Encoding field value, with
  * the per-form weights discarded. This is the signature the fuzz
  * differential and the extracted unit suite link against.
+ *
+ * ngx_inline because the compression module asks only about the whole
+ * field and never calls this form: as a plain static it is an
+ * unused-function error in every file there that includes this header.
  */
-static ngx_int_t
+static ngx_inline ngx_int_t
 ngx_http_zstd_coding_weight(const ngx_str_t *ae, const char *coding,
     size_t coding_len, ngx_uint_t allow_wildcard)
 {
