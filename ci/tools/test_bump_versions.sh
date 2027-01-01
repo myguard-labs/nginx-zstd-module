@@ -282,15 +282,21 @@ case "\$url" in
         }
         case "${OPENSSL_FEED:-json}" in
             multiline)
-                # Four lines shipped the same day, the OLDEST line created
+                # Five lines shipped the same day, the OLDEST line created
                 # LAST: GitHub's "latest release" is 3.4.8 here, and a
                 # reader that took it would hold at the pin and miss the
-                # pinned line's patch.
+                # pinned major's release. That major has two lines, as 4.0
+                # and 4.1 are: 4.0's patch was created after 4.1's and
+                # comes first, and 4.1's previous release follows, so the
+                # answer (NEW_OPENSSL, above 4.1.0) is neither the first
+                # nor the last release the reader meets on the major.
                 echo "["; decoys
                 echo " {\"tag_name\": \"openssl-3.4.8\", \"draft\": false, \"prerelease\": false},"
                 echo " {\"tag_name\": \"openssl-3.5.9\", \"draft\": false, \"prerelease\": false},"
                 echo " {\"tag_name\": \"openssl-3.6.5\", \"draft\": false, \"prerelease\": false},"
-                echo " {\"tag_name\": \"openssl-${NEW_OPENSSL:-$CUR_OPENSSL}\", \"draft\": false, \"prerelease\": false}]" ;;
+                echo " {\"tag_name\": \"openssl-4.0.3\", \"draft\": false, \"prerelease\": false},"
+                echo " {\"tag_name\": \"openssl-${NEW_OPENSSL:-$CUR_OPENSSL}\", \"draft\": false, \"prerelease\": false},"
+                echo " {\"tag_name\": \"openssl-4.1.0\", \"draft\": false, \"prerelease\": false}]" ;;
             newer-major)
                 # A new major above the pinned line, created after it.
                 echo "["; decoys
@@ -1079,22 +1085,24 @@ else
     ok "pkgbuild-drift: exited non-zero, named the missing pin, and edited nothing"
 fi
 
-say "== case: OpenSSL patch of the pinned line behind three other lines created later (must find it) =="
+say "== case: OpenSSL release of the pinned major behind four lines created later, one of them its own (must find it) =="
 # The regression control for the line-aware reader: GitHub's "latest
 # release" here is 3.4.8, created last. Taken as the answer it sorts below
-# the 4.0.1 pin, so a latest-based reader holds and never sees 4.0.3.
+# the 4.0.1 pin, so a latest-based reader holds and never sees 4.1.1. On
+# the pinned major 4.0.3 comes before 4.1.1 and 4.1.0 after it, so a reader
+# that kept the first or the last release it met there pins one of those.
 make_sandbox SANDBOX
-bindir="$(OPENSSL_FEED=multiline NEW_OPENSSL=4.0.3 stub_bin "$SANDBOX")"
+bindir="$(OPENSSL_FEED=multiline NEW_OPENSSL=4.1.1 stub_bin "$SANDBOX")"
 if (
     cd "$SANDBOX"
     PATH="$bindir:$PATH" bash ci/tools/bump-versions.sh >"$SANDBOX/out.log" 2>&1
 ); then
-    if [ "$(pins_line VER_OPENSSL)" = "VER_OPENSSL=4.0.3" ] \
-        && [ "$(pins_line SHA_OPENSSL)" = "SHA_OPENSSL=$(stub_sha openssl-4.0.3.tar.gz)" ] \
-        && grep -q 'bump windows openssl: 4.0.1 -> 4.0.3' "$SANDBOX/out.log" \
+    if [ "$(pins_line VER_OPENSSL)" = "VER_OPENSSL=4.1.1" ] \
+        && [ "$(pins_line SHA_OPENSSL)" = "SHA_OPENSSL=$(stub_sha openssl-4.1.1.tar.gz)" ] \
+        && grep -q 'bump windows openssl: 4.0.1 -> 4.1.1' "$SANDBOX/out.log" \
         && ! grep -q 'hold windows openssl' "$SANDBOX/out.log" \
         && ! grep -q 'notice openssl' "$SANDBOX/out.log"; then
-        ok "openssl-multiline: found the pinned line's 4.0.3 behind the other lines, no hold, no notice"
+        ok "openssl-multiline: found the pinned major's 4.1.1 between its 4.0.3 and 4.1.0, behind the other lines, no hold, no notice"
     else
         bad "openssl-multiline: unexpected result: $(cat "$SANDBOX/out.log"); $(pins_line VER_OPENSSL)"
     fi
