@@ -26,7 +26,9 @@
  * file: they slice the function bodies out of it with
  * ci/fuzz/extract_parser.sh and supply those few names from
  * ci/fuzz/ngx_shim.h, so the code they exercise is the shipped code and
- * never a copy.
+ * never a copy. One fixture does include it, to be compiled and nothing
+ * more: ci/tests/unit/test_accept_encoding_request_only.c, through the
+ * stand-in nginx headers in ci/tests/unit/ae-consumer/.
  *
  * Every function is ngx_http_zstd_common.h's, moved verbatim. The zstd
  * wrappers that fix the coding name -- ngx_http_zstd_accept_encoding(),
