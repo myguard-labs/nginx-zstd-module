@@ -1852,3 +1852,286 @@ qr/cached good frame verdict/
 ["", "", ""]
 --- no_error_log
 [alert]
+
+
+
+=== TEST 62: verify_mtime exact serves a .zst that has its file's mtime
+# The fixtures are a twelve-byte frame the probe accepts (magic, a 1 KB
+# window, one raw block) beside a file, each with the modification time
+# the block gives it.
+--- config
+    location /vm/ {
+        zstd_static on;
+        zstd_static_verify_mtime exact;
+        root html;
+    }
+--- user_files eval
+">>> vm/a.txt 202601020304.05\n" . "identity body\n"
+. ">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+--- request
+GET /vm/a.txt
+--- more_headers
+Accept-Encoding: zstd
+--- response_headers
+Content-Encoding: zstd
+--- response_body eval
+"\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n"
+--- no_error_log
+[alert]
+
+
+
+=== TEST 63: exact declines a .zst older than its file: the file, no Vary
+# The file was replaced after its .zst was written. A .zst that fails is
+# like one that is not there, so it earns no Vary either.
+--- config
+    location /vm/ {
+        zstd_static on;
+        zstd_static_verify_mtime exact;
+        root html;
+    }
+--- user_files eval
+">>> vm/a.txt 202601020304.06\n" . "identity body\n"
+. ">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+--- request
+GET /vm/a.txt
+--- more_headers
+Accept-Encoding: zstd
+--- response_headers
+!Content-Encoding
+!Vary
+--- response_body
+identity body
+--- error_log eval
+qr/zstd static: "[^"]*a\.txt\.zst" is stale/
+--- no_error_log
+[alert]
+
+
+
+=== TEST 64: exact declines a .zst NEWER than its file (a restored older copy)
+--- config
+    location /vm/ {
+        zstd_static on;
+        zstd_static_verify_mtime exact;
+        root html;
+    }
+--- user_files eval
+">>> vm/a.txt 202601020304.04\n" . "identity body\n"
+. ">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+--- request
+GET /vm/a.txt
+--- more_headers
+Accept-Encoding: zstd
+--- response_headers
+!Content-Encoding
+!Vary
+--- response_body
+identity body
+--- no_error_log
+[alert]
+
+
+
+=== TEST 65: not_older serves a .zst written after its file
+--- config
+    location /vm/ {
+        zstd_static on;
+        zstd_static_verify_mtime not_older;
+        root html;
+    }
+--- user_files eval
+">>> vm/a.txt 202601020304.04\n" . "identity body\n"
+. ">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+--- request
+GET /vm/a.txt
+--- more_headers
+Accept-Encoding: zstd
+--- response_headers
+Content-Encoding: zstd
+--- response_body eval
+"\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n"
+--- no_error_log
+[alert]
+
+
+
+=== TEST 66: not_older declines a .zst older than its file
+--- config
+    location /vm/ {
+        zstd_static on;
+        zstd_static_verify_mtime not_older;
+        root html;
+    }
+--- user_files eval
+">>> vm/a.txt 202601020304.06\n" . "identity body\n"
+. ">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+--- request
+GET /vm/a.txt
+--- more_headers
+Accept-Encoding: zstd
+--- response_headers
+!Content-Encoding
+!Vary
+--- response_body
+identity body
+--- no_error_log
+[alert]
+
+
+
+=== TEST 67: exact does not serve the .zst of a file that is gone
+--- config
+    location /vm/ {
+        zstd_static on;
+        zstd_static_verify_mtime exact;
+        root html;
+    }
+--- user_files eval
+">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+--- request
+GET /vm/a.txt
+--- more_headers
+Accept-Encoding: zstd
+--- error_code: 404
+--- response_headers
+!Content-Encoding
+--- no_error_log
+[alert]
+
+
+
+=== TEST 68: not_older does not serve it either
+--- config
+    location /vm/ {
+        zstd_static on;
+        zstd_static_verify_mtime not_older;
+        root html;
+    }
+--- user_files eval
+">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+--- request
+GET /vm/a.txt
+--- more_headers
+Accept-Encoding: zstd
+--- error_code: 404
+--- response_headers
+!Content-Encoding
+--- no_error_log
+[alert]
+
+
+
+=== TEST 69: off serves that .zst and never looks at the file
+# The control for 67 and 68, and for 63: turned off, the .zst is all the
+# handler opens.
+--- config
+    location /vm/ {
+        zstd_static on;
+        zstd_static_verify_mtime off;
+        root html;
+    }
+--- user_files eval
+">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n"
+. ">>> vm/newer.txt 202601020304.06\n" . "identity body\n"
+. ">>> vm/newer.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+--- pipelined_requests eval
+["GET /vm/a.txt", "GET /vm/newer.txt"]
+--- more_headers
+Accept-Encoding: zstd
+--- response_headers eval
+["Content-Encoding: zstd", "Content-Encoding: zstd"]
+--- response_body eval
+["\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n", "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n"]
+--- no_error_log
+[alert]
+
+
+
+=== TEST 70: always is held to the rule too
+--- config
+    location /vm/ {
+        zstd_static always;
+        zstd_static_verify_mtime exact;
+        root html;
+    }
+--- user_files eval
+">>> vm/a.txt 202601020304.06\n" . "identity body\n"
+. ">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+--- request
+GET /vm/a.txt
+--- response_headers
+!Content-Encoding
+--- response_body
+identity body
+--- no_error_log
+[alert]
+
+
+
+=== TEST 71: with no directive the .zst is served as it always was
+# The default is off. A tree that publishes only the .zst under
+# zstd_static always goes on being served with the configuration it
+# had, and so does a .zst older than its file; TEST 67, 68 and 66 are
+# what the other two values do with them.
+--- config
+    location /vm/ {
+        zstd_static always;
+        root html;
+    }
+--- user_files eval
+">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n"
+. ">>> vm/newer.txt 202601020304.06\n" . "identity body\n"
+. ">>> vm/newer.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+--- pipelined_requests eval
+["GET /vm/a.txt", "GET /vm/newer.txt"]
+--- error_code eval
+[200, 200]
+--- response_headers eval
+["Content-Encoding: zstd", "Content-Encoding: zstd"]
+--- response_body eval
+["\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n", "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n"]
+--- no_error_log
+[alert]
+
+
+
+=== TEST 72: the value is one of not_older, exact and off
+--- config
+    location /vm/ {
+        zstd_static on;
+        zstd_static_verify_mtime on;
+        root html;
+    }
+--- must_die
+--- error_log
+invalid value "on"
+
+
+
+=== TEST 73: the check stats the file and leaves it out of open_file_cache
+# With a cache, ngx_open_cached_file() opens what it is asked about and keeps
+# the descriptor, test_only or not, and turns O_DIRECT on for a lookup that
+# left directio at zero. The check asks without the cache: the .zst gets its
+# cache entry and the file gets none.
+--- config
+    open_file_cache max=10 inactive=60s;
+    open_file_cache_valid 60s;
+    location /vm/ {
+        zstd_static on;
+        zstd_static_verify_mtime not_older;
+        root html;
+    }
+--- user_files eval
+">>> vm/a.txt 202601020304.05\n" . "identity body\n"
+. ">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+--- request
+GET /vm/a.txt
+--- more_headers
+Accept-Encoding: zstd
+--- response_headers
+Content-Encoding: zstd
+--- error_log eval
+qr/cached open file: [^,]*a\.txt\.zst, fd:/
+--- no_error_log eval
+[qr/cached open file: [^,]*a\.txt, fd:/, qr/\[alert\]/]
