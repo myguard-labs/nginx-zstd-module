@@ -449,12 +449,9 @@ Content-Encoding: zstd
 # and declines on mismatch. The fixture below contains plain ASCII
 # ("HELO ...") with no zstd magic; no uncompressed fallback file is
 # placed alongside it, so the request falls through to a clean 404.
-# zstd_static_verify_mtime is off because of that: with no file beside
-# the .zst the default would decline before the probe ran.
 --- config
     location /bogus {
         zstd_static on;
-        zstd_static_verify_mtime off;
         root html;
     }
 --- user_files
@@ -509,11 +506,10 @@ Content-Encoding: zstd
 # this locks the truncated-to-zero edge specifically. Like TEST 21,
 # no uncompressed fallback is placed alongside empty.zst, so a
 # benign ENOENT on the fallback path is expected and not asserted
-# against, and zstd_static_verify_mtime is off for the same reason.
+# against.
 --- config
     location /empty {
         zstd_static on;
-        zstd_static_verify_mtime off;
         root html;
     }
 --- user_files
@@ -1621,7 +1617,6 @@ Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site
 # refuses every subrequest, so the static handler must ignore dictionary
 # bypass there. Only the .zst sidecar exists: removing the r == r->main guard
 # makes the subrequest fall through to a 404 and the parent return 500.
-# A .zst kept without its file is what zstd_static_verify_mtime off is for.
 --- config
     location = /main {
         auth_request /only/test;
@@ -1632,7 +1627,6 @@ Vary: Accept-Encoding, Available-Dictionary, Sec-Fetch-Site
         internal;
         zstd_static always;
         zstd_static_dict_bypass on;
-        zstd_static_verify_mtime off;
         root html;
     }
 --- user_files eval
@@ -2075,30 +2069,28 @@ identity body
 
 
 
-=== TEST 71: with no directive the rule is not_older
-# A .zst older than its file is declined, and one whose file is gone is
-# not served either; TEST 69 is what "off" does with both.
+=== TEST 71: with no directive the .zst is served as it always was
+# The default is off. A tree that publishes only the .zst under
+# zstd_static always goes on being served with the configuration it
+# had, and so does a .zst older than its file; TEST 67, 68 and 66 are
+# what the other two values do with them.
 --- config
     location /vm/ {
-        zstd_static on;
+        zstd_static always;
         root html;
     }
 --- user_files eval
 ">>> vm/a.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n"
 . ">>> vm/newer.txt 202601020304.06\n" . "identity body\n"
-. ">>> vm/newer.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n"
-. ">>> vm/older.txt 202601020304.04\n" . "identity body\n"
-. ">>> vm/older.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
+. ">>> vm/newer.txt.zst 202601020304.05\n" . "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n";
 --- pipelined_requests eval
-["GET /vm/newer.txt", "GET /vm/older.txt", "GET /vm/a.txt"]
---- more_headers
-Accept-Encoding: zstd
+["GET /vm/a.txt", "GET /vm/newer.txt"]
 --- error_code eval
-[200, 200, 404]
+[200, 200]
 --- response_headers eval
-["!Content-Encoding", "Content-Encoding: zstd", "!Content-Encoding"]
---- response_body_like eval
-[qr/\Aidentity body/, qr/\A\x28\xB5\x2F\xFD/, qr/404 Not Found/]
+["Content-Encoding: zstd", "Content-Encoding: zstd"]
+--- response_body eval
+["\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n", "\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n"]
 --- no_error_log
 [alert]
 
@@ -2127,6 +2119,7 @@ invalid value "on"
     open_file_cache_valid 60s;
     location /vm/ {
         zstd_static on;
+        zstd_static_verify_mtime not_older;
         root html;
     }
 --- user_files eval

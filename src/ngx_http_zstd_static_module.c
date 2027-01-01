@@ -1971,15 +1971,17 @@ ngx_http_zstd_static_handler(ngx_http_request_t *r)
 #endif /* !NGX_WIN32 */
 
     /*
-     * zstd_static_verify_mtime: the .zst is served only for a file that is
-     * still there and still the one it was made from, going by the two
-     * modification times. Turned off, the .zst of a file that was since
-     * replaced keeps being served in the new file's name, and the .zst of
-     * a deleted file as if the file were there (gzip_static does both).
-     * "not_older", the default, accepts a .zst written at or after its
-     * file's time; "exact" wants the times equal, which is how `zstd`
-     * leaves its output and how a deploy tool that stamps its .zst files
-     * does.
+     * zstd_static_verify_mtime compares two modification times, the
+     * .zst's and that of the file the request names, and nothing else.
+     * Off, the default, the file is not looked at: the .zst of a file
+     * that was since replaced keeps being served in the new file's name,
+     * and the .zst of a deleted file as if the file were there
+     * (gzip_static does both). "not_older" wants a regular file there
+     * and a .zst whose time is not earlier than the file's; "exact"
+     * wants the times equal, which is how `zstd` leaves its output and
+     * how a deploy tool that stamps its .zst files does. A file replaced
+     * by one that carries the same time passes "exact", and one that
+     * carries an earlier time passes "not_older".
      *
      * A .zst that fails is like one that is not there: no Vary is earned,
      * and the request goes on to the file itself, which the filter module
@@ -2169,7 +2171,7 @@ ngx_http_zstd_static_merge_loc_conf(ngx_conf_t *cf, void *parent, void *child)
                               NGX_HTTP_ZSTD_STATIC_OFF);
     ngx_conf_merge_value(conf->dict_bypass, prev->dict_bypass, 0);
     ngx_conf_merge_uint_value(conf->verify_mtime, prev->verify_mtime,
-                              NGX_HTTP_ZSTD_STATIC_MTIME_NOT_OLDER);
+                              NGX_HTTP_ZSTD_STATIC_MTIME_OFF);
 
     /*
      * G5: there is no longer a gzip_vary-off warning here. The content

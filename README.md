@@ -1343,32 +1343,36 @@ negotiation over a precompressed sidecar.
 
 ### zstd_static_verify_mtime
 
-**Syntax:** `zstd_static_verify_mtime not_older | exact | off;`
-**Default:** `zstd_static_verify_mtime not_older;`
+**Syntax:** `zstd_static_verify_mtime off | not_older | exact;`
+**Default:** `zstd_static_verify_mtime off;`
 **Context:** `http, server, location`
 
-Checks a `.zst` against the file it was made from before serving it.
+Compares the modification time of a `.zst` with that of the file at the
+request's own path before serving it.
 
 | Value | Behaviour |
 |---|---|
-| `not_older` | A regular file must exist at the request's own path, and the `.zst` must not be older than it. |
-| `exact` | The file must exist and the two modification times must be equal, to the second. |
 | `off` | The file is not looked at: the `.zst` alone decides, as with nginx's `gzip_static`. |
+| `not_older` | A regular file must exist at the request's own path, and the `.zst`'s modification time must not be earlier than the file's. |
+| `exact` | The file must exist and the two modification times must be equal, to the second. |
 
-Without the check a `.zst` goes on being served after its file is replaced,
-in the new file's name, and after its file is deleted, as if the file were
-still there. `not_older` catches both for any tool that writes the `.zst`
-after the file. `exact` also catches a file restored from an older copy,
-which `not_older` cannot tell from a fresh one: `zstd` leaves its output with
-the input's modification time by default, and a deploy tool can stamp it the
-same way.
+With `off`, a `.zst` goes on being served after its file is replaced, in the
+new file's name, and after its file is deleted, as if the file were still
+there. The other two values compare modification times and nothing else; the
+contents are not read. `not_older` declines a `.zst` whose file is gone or
+carries a later time than it. `exact` also declines one whose file carries an
+earlier time, and suits a tree where each `.zst` has its file's time: `zstd`
+leaves its output with the input's modification time by default, and a deploy
+tool can stamp it the same way. A file replaced by one that keeps the
+original's modification time still passes `exact`, and one replaced by a file
+with an earlier time passes `not_older`.
 
 A `.zst` that fails the check is treated as absent. The request goes on to
 the file itself, which the filter module compresses per request where it is
 enabled, and no `Vary: Accept-Encoding` is emitted on its account. A request
 whose file is gone gets the 404 it would get with no `.zst`. `zstd_static
 always` is held to the same rule, so a tree that keeps `.zst` files without
-the originals needs `zstd_static_verify_mtime off`.
+the originals must leave the check `off`.
 
 The check costs one `stat()` of the file for each request a `.zst` could
 serve. It does not go through `open_file_cache`: a lookup there opens the file
