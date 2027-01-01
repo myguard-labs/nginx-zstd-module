@@ -1462,15 +1462,18 @@ ngx_http_compression_static_handler(ngx_http_request_t *r)
 #endif
 
         /*
-         * compression_static_verify_mtime: a sidecar is served only for
-         * a file that is still there and still the one it was made from,
-         * going by the two modification times. Turned off, the sidecar of
-         * a file that was since replaced keeps being served in the new
-         * file's name, and the sidecar of a deleted file as if the file
-         * were there (gzip_static does both). "not_older", the default,
-         * accepts a sidecar written at or after its file's time; "exact"
-         * wants the times equal, which is how the compressors' own
-         * commands and a deploy tool that stamps its sidecars leave them.
+         * compression_static_verify_mtime compares two modification
+         * times, the sidecar's and that of the file the request names,
+         * and nothing else. Off, the default, the file is not looked at:
+         * the sidecar of a file that was since replaced keeps being
+         * served in the new file's name, and the sidecar of a deleted
+         * file as if the file were there (gzip_static does both).
+         * "not_older" wants a regular file there and a sidecar whose
+         * time is not earlier than the file's; "exact" wants the times
+         * equal, which is how the compressors' own commands and a deploy
+         * tool that stamps its sidecars leave them. A file replaced by
+         * one that carries the same time passes "exact", and one that
+         * carries an earlier time passes "not_older".
          *
          * A sidecar that fails is like one that is not there: no Vary is
          * earned, the next coding is probed, and with none left the
@@ -1803,7 +1806,7 @@ ngx_http_compression_static_merge_conf(ngx_conf_t *cf, void *parent,
                               NGX_HTTP_COMPRESSION_STATIC_OFF);
     ngx_conf_merge_value(conf->dict_bypass, prev->dict_bypass, 0);
     ngx_conf_merge_uint_value(conf->verify_mtime, prev->verify_mtime,
-                              NGX_HTTP_COMPRESSION_STATIC_MTIME_NOT_OLDER);
+                              NGX_HTTP_COMPRESSION_STATIC_MTIME_OFF);
 
     if (conf->order == NULL) {
         conf->order = prev->order;

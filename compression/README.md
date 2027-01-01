@@ -158,25 +158,31 @@ magic + declared-window probe rides along intact (an oversized-window
 `always` serves the first existing sidecar with no Vary, and a static
 miss falls through to the dynamic filter with no latches touched.
 
-`compression_static_verify_mtime not_older|exact|off` (default
-`not_older`) has the handler look at the file a sidecar was made from
-before it serves the sidecar: a regular file must exist at the
-request's own path, and the sidecar must not be older than it. That
-departs from `gzip_static`, which opens sidecars only, so that after a
-file is replaced its old sidecar is served in the new file's name, and
-after a file is deleted its sidecar is served as if the file were
-there. `exact` is stricter: the two modification times must be equal,
-to the second. `brotli`, `zstd` and `gzip` leave their output with the
-input's time by default, and a deploy tool can stamp it the same way; a
-file replaced by any means then stops matching, a restored older copy
-included, which `not_older` cannot tell from a fresh file. `off` is
-`gzip_static`'s behaviour, and what a tree that keeps sidecars without
-their files needs. A sidecar that fails is treated as absent: it earns
+**Recommended: `compression_static_verify_mtime not_older;`** wherever
+sidecars are written beside files that stay in place. The default is
+`off`, which is what `gzip_static` and the parent's `zstd_static` do,
+and off means a sidecar outlives its file: after a file is replaced its
+old sidecar is served in the new file's name, and after a file is
+deleted its sidecar is served as if the file were there.
+
+`compression_static_verify_mtime off|not_older|exact` compares a
+sidecar's modification time with that of the file at the request's own
+path before the sidecar is served, and compares nothing else: the
+contents are not read. `not_older` wants a regular file there and a
+sidecar whose time is not earlier than the file's. `exact` wants the
+two times equal, to the second, and suits a tree where each sidecar has
+its file's time: `brotli`, `zstd` and `gzip` leave their output with
+the input's time by default, and a deploy tool can stamp it the same
+way. A file replaced by one that keeps the original's time still passes
+`exact`, and one replaced by a file with an earlier time passes
+`not_older`. A sidecar that fails is treated as absent: it earns
 no `Vary`, the next coding in the order is tried, and with none left
 the file itself is served, compressed per request where the filter
 module is on. A request whose file is gone gets the 404 it would get
-with no sidecar. `always` is held to the same rule. The cost is one
-`stat()` of the file for each request a sidecar could serve. It does
+with no sidecar. `always` is held to the same rule, so a tree that
+keeps sidecars without their files must leave the check `off`. The
+cost is one `stat()` of the file for each request a sidecar could
+serve. It does
 not go through `open_file_cache`: a lookup there opens the file and
 keeps it open, which would hold a second cache entry for every sidecar
 served, and a file replaced since would go unnoticed until its entry

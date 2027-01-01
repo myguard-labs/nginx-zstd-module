@@ -325,14 +325,12 @@ jobs:
           set -euo pipefail
           cd "nginx-${NGINX_VERSION}"
           mkdir -p wprefix/logs wprefix/html/f
-          # the file first: a sidecar older than its file is not served
-          # (compression_static_verify_mtime)
-          printf 'identity body\n' > wprefix/html/f/a.txt
           # crafted valid zstd frame: magic, FHD 0x00, 1 KB window,
           # raw last-block "hi\n" — the probe parses it without libzstd
           printf '\x28\xB5\x2F\xFD\x00\x00\x19\x00\x00hi\n' \
             > wprefix/html/f/a.txt.zst
           printf 'brotli-bytes-need-no-magic' > wprefix/html/f/a.txt.br
+          printf 'identity body\n' > wprefix/html/f/a.txt
           cat > wprefix/w.conf <<'CONF'
           events {}
           http {

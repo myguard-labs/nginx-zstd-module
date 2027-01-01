@@ -916,20 +916,27 @@ into the handler. `exact` is the rule the production compressor already
 uses to decide a sidecar is done (it stamps each one with its file's
 mtime), and what the compressors' own commands do by default (measured:
 brotli 1.2.1, zstd 1.5.7 and gzip 1.13 all leave the output with the
-input's time). It catches a replacement in either direction, a restored
-older copy included, which a newer-than comparison cannot. `not_older`
-also passes sidecars written by a build step that does not stamp them,
-where `exact` would decline every one.
+input's time). It declines a sidecar whose file carries a different
+time in either direction, a restored older copy included, which a
+newer-than comparison lets through. `not_older` also passes sidecars
+written by a build step that does not stamp them, where `exact` would
+decline every one. Both compare times and nothing else: a file replaced
+by one that keeps the same time passes `exact`, and one replaced by a
+file with an earlier time passes `not_older`.
 
 Decisions:
 
-- The default is `not_older`, a departure from gzip_static made on
-  purpose: what the check prevents is the wrong bytes under a file's
-  name, and what it can cost is per-request compression of files whose
-  sidecars it turns down. The safety is what has to be switched off, in
-  the manner of the verified dictionary hashes. `exact` is not the
-  default because sidecars that were never stamped would all fail it,
-  silently.
+- The default is `off`. It was `not_older` for two days, on the
+  argument that the safety is what should have to be switched off. The
+  parent's maintainer asked for `off` in review of the twin (369): a
+  deployment that publishes only the `.zst` under `zstd_static always`
+  would have answered 404 after an upgrade with the same configuration.
+  This module has no deployments to break, and follows for the sake of
+  one default across the three modules (the parent's `zstd_static`,
+  ngx_brotli's `brotli_static`, this one); the README recommends
+  `not_older` at the top of the static section instead. `exact` is not
+  the recommendation because sidecars that were never stamped would all
+  fail it, silently.
 - The comparison is in whole seconds, the resolution of the times nginx
   keeps for an open file. A file rewritten twice within one second, with
   a sidecar from the first write, still matches. The production
@@ -955,15 +962,15 @@ Decisions:
   read, and a sidecar that fails is treated exactly like one that is
   missing: no Vary (only a usable sidecar earns it), the next coding,
   then the file itself through the filter.
-- A request whose file is gone is declined outright, in `always` mode
-  too. A tree that keeps sidecars without their files serves 404s until
-  it says `off`: the one case the default breaks, and it breaks loudly.
+- With the check on, a request whose file is gone is declined
+  outright, in `always` mode too. A tree that keeps sidecars without
+  their files cannot turn it on.
 - Nothing is logged above debug level: a stale sidecar is what a deploy
   looks like between the files landing and the compressor's next run.
 
 Pinned: 03-static.t TEST 45a to 45m, with six mutation controls (the
 check skipped, each rule swapped for the other, the missing file let
-through, the default turned off, the lookup sent through the cache).
+through, the default turned on, the lookup sent through the cache).
 
 ## Boundary coverage (post round 2)
 

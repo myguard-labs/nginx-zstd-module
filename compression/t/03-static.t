@@ -814,7 +814,6 @@ substr($::gz, 0, 10)
 # flagless zero-size buf trips the output chain's "zero size buf" alert
 --- user_files eval
 [ [ "page/x.shtml" => qq{before[<!--#include virtual="/inc/empty.txt" -->]after\n} ],
-  [ "inc/empty.txt" => "the file the empty sidecar stands for\n" ],
   [ "inc/empty.txt.gz" => "" ] ]
 --- config
     location /page/ {
@@ -1639,30 +1638,29 @@ invalid value "on"
 
 
 
-=== TEST 45l: with no directive the rule is not_older
-# a sidecar older than its file is declined, and one that is gone with
-# its file is not served either; 45h is what "off" does with both.
+=== TEST 45l: with no directive a sidecar is served without a look at its file
+# the default is off: a tree that keeps only the sidecar under "always"
+# is served, and so is a sidecar older than its file; 45f, 45g and 45e
+# are what the other two values do with them.
 --- user_files eval
 [ [ "st/hello.js.br" => $::br, '202601020304.05' ],
   [ "st/newer.js" => $::src, '202601020304.06' ],
-  [ "st/newer.js.br" => $::br, '202601020304.05' ],
-  [ "st/older.js" => $::src, '202601020304.04' ],
-  [ "st/older.js.br" => $::br, '202601020304.05' ] ]
+  [ "st/newer.js.br" => $::br, '202601020304.05' ] ]
 --- config
     location /st/ {
-        compression_static on;
+        compression_static always;
         root html;
     }
 --- pipelined_requests eval
-["GET /st/newer.js", "GET /st/older.js", "GET /st/hello.js"]
---- more_headers
-Accept-Encoding: br
+["GET /st/hello.js", "GET /st/newer.js"]
 --- error_code eval
-[200, 200, 404]
+[200, 200]
 --- response_headers eval
-["!Content-Encoding", "Content-Encoding: br", "!Content-Encoding"]
---- response_body_like eval
-[qr/\Astatic fixture body/, qr/./s, qr/404 Not Found/]
+["Content-Encoding: br", "Content-Encoding: br"]
+--- response_body eval
+[$::br, $::br]
+--- no_error_log
+[error]
 
 
 
@@ -1680,6 +1678,7 @@ Accept-Encoding: br
     open_file_cache_valid 60s;
     location /st/ {
         compression_static on;
+        compression_static_verify_mtime not_older;
         gzip_vary on;
         root html;
     }
